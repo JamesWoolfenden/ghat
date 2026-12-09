@@ -629,22 +629,33 @@ func TestAnalyzeWorkflow_InvalidYAML(t *testing.T) {
 
 func TestFindRunInjection(t *testing.T) {
 	tests := []struct {
-		name    string
-		content string
-		want    bool
+		name     string
+		content  string
+		want     bool
+		wantLine int
 	}{
-		{"inline", "steps:\n  - run: echo ${{ github.event.issue.title }}\n", true},
-		{"block literal", "steps:\n  - name: x\n    run: |\n      echo hi\n      echo \"${{ github.event.issue.title }}\"\n", true},
-		{"block folded strip", "steps:\n  - run: >-\n      echo ${{ github.event.comment.body }}\n", true},
-		{"block after blank line", "steps:\n  - run: |\n      echo hi\n\n      echo ${{ github.event.issue.body }}\n", true},
-		{"safe block", "steps:\n  - run: |\n      echo hi\n    env:\n      T: ${{ github.event.issue.title }}\n", false},
-		{"expression after block ends", "steps:\n  - run: |\n      echo hi\n  - uses: x/y@v1\n    with:\n      v: ${{ github.event.issue.title }}\n", false},
-		{"no event", "steps:\n  - run: |\n      echo ${{ github.sha }}\n", false},
+		{"inline", "jobs:\n  a:\n    steps:\n      - run: echo ${{ github.event.issue.title }}\n", true, 4},
+		{"block literal", "jobs:\n  a:\n    steps:\n      - run: |\n          echo hi\n          echo \"${{ github.event.issue.title }}\"\n", true, 6},
+		{"block folded strip", "jobs:\n  a:\n    steps:\n      - run: >-\n          echo ${{ github.event.comment.body }}\n", true, 5},
+		{"block after blank line", "jobs:\n  a:\n    steps:\n      - run: |\n          echo hi\n\n          echo ${{ github.event.issue.body }}\n", true, 7},
+		{"head_ref", "jobs:\n  a:\n    steps:\n      - run: git checkout ${{ github.head_ref }}\n", true, 4},
+		{"toJSON wrapper", "jobs:\n  a:\n    steps:\n      - run: echo '${{ toJSON(github.event.issue) }}'\n", true, 4},
+		{"inputs on workflow_dispatch", "on:\n  workflow_dispatch:\n    inputs:\n      tag:\n        type: string\njobs:\n  a:\n    steps:\n      - run: echo ${{ inputs.tag }}\n", true, 9},
+		{"inputs on push only", "on: push\njobs:\n  a:\n    steps:\n      - run: echo ${{ inputs.tag }}\n", false, 0},
+		{"env is safe", "jobs:\n  a:\n    steps:\n      - run: |\n          echo \"$T\"\n        env:\n          T: ${{ github.event.issue.title }}\n", false, 0},
+		{"other step with: not run", "jobs:\n  a:\n    steps:\n      - run: |\n          echo hi\n      - uses: x/y@v1\n        with:\n          v: ${{ github.event.issue.title }}\n", false, 0},
+		{"trusted context", "jobs:\n  a:\n    steps:\n      - run: echo ${{ github.sha }}\n", false, 0},
+		{"lookalike prefix", "jobs:\n  a:\n    steps:\n      - run: echo ${{ foo.github.event.x }}\n", false, 0},
+		{"invalid yaml falls back to regex", "jobs: [\n  - run: echo ${{ github.event.issue.title }}\n", true, 2},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := findRunInjection([]byte(tt.content)) >= 0; got != tt.want {
-				t.Errorf("findRunInjection = %v, want %v", got, tt.want)
+			line, _, got := findRunInjection([]byte(tt.content))
+			if got != tt.want {
+				t.Fatalf("found = %v, want %v", got, tt.want)
+			}
+			if got && line != tt.wantLine {
+				t.Errorf("line = %d, want %d", line, tt.wantLine)
 			}
 		})
 	}

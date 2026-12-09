@@ -185,7 +185,7 @@ var usesExtractRe = regexp.MustCompile(`(?m)^\s*-?\s*uses:\s*(.+)`)
 // no I/O is performed and no network calls are made.
 //
 // The function reuses the regexes and helpers already present in this package
-// (permsRe, writeAllRe, prTargetRe, checkoutPRRe, findRunInjection, parsePinnedRef,
+// (permsRe, writeAllRe, prTargetRe, checkoutPRRe, runInjectRe, parsePinnedRef,
 // parseSuppression) so the analysis stays in sync with ghat's own checks.
 func AnalyzeWorkflow(filename string, content []byte) WorkflowAnalysis {
 	var a WorkflowAnalysis
@@ -209,10 +209,10 @@ func AnalyzeWorkflow(filename string, content []byte) WorkflowAnalysis {
 		}
 	}
 	if !a.HasDangerousTrigger {
-		if off := findRunInjection(content); off >= 0 {
+		if line, expr, found := findRunInjection(content); found {
 			a.HasDangerousTrigger = true
-			a.DangerousTriggerDesc = filename + ": github.event.* interpolated into run:"
-			a.DangerousTriggerLine = offsetToLine(content, off)
+			a.DangerousTriggerDesc = filename + ": ${{ " + expr + " }} interpolated into run:"
+			a.DangerousTriggerLine = line
 		}
 	}
 

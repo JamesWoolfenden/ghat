@@ -73,13 +73,13 @@ All of these are unexported package-level symbols in `src/core/`:
 | `writeAllRe` | `gha.go` | matches `permissions: write-all` |
 | `prTargetRe` | `audit_checks.go` | matches `pull_request_target:` trigger |
 | `checkoutPRRe` | `audit_checks.go` | matches checkout of PR head ref |
-| `findRunInjection` | `run_inject.go` | finds `github.event.*` in a `run:` line or block scalar |
+| `findRunInjection` | `inject.go` | finds untrusted `${{ }}` expressions in `run:` scripts (parses YAML) |
 | `parsePinnedRef` | `gha.go` | extracts SHA+tag from "sha # tag" format |
 | `parseSuppression` | `suppress.go` | parses `# ghat:suppress` annotation |
 
 ## `findRunInjection` — all `run:` forms
 
-`findRunInjection` (`run_inject.go`) replaces the old `runInjectRe` regex. It detects the
+`findRunInjection` (`inject.go`) replaces the old `runInjectRe` regex (kept only as a fallback for workflows that do not parse as YAML). It parses the YAML and inspects each `run:` scalar, so it detects the
 compact, expanded and block-scalar `run:` forms:
 
 ```
@@ -95,10 +95,10 @@ compact, expanded and block-scalar `run:` forms:
     echo ${{ github.event.issue.title }}
 ```
 
-It scans line by line: after a `run: |` / `>` header, every more-indented line (blank lines
-included) belongs to the script until a dedent. **Known limitation**: plain multi-line
-scalars (no `|`/`>`) and expressions inside `actions/github-script` `script:` inputs are not
-checked.
+Block scalars (`|`, `>`) are covered because the whole scalar is inspected. It flags `github.event.*`
+and `github.head_ref`, plus `inputs.*` when the workflow has a `workflow_dispatch`,
+`workflow_call` or `issue_comment` trigger. Expressions passed via `env:` are not flagged.
+
 ## Suppression annotation
 
 `# ghat:suppress` on a `uses:` line marks a step as intentionally exempt from pinning.

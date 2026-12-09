@@ -36,6 +36,9 @@ var (
 	// pull_request_target on its own is fine; the danger is checking out PR head.
 	prTargetRe   = regexp.MustCompile(`(?m)^\s*pull_request_target\s*:`)
 	checkoutPRRe = regexp.MustCompile(`actions/checkout@.*\n(?:.*\n){0,6}?.*ref:\s*\$\{\{\s*github\.event\.pull_request`)
+	// Fallback for workflows that do not parse as YAML; the real check is
+	// findRunInjection (inject.go).
+	runInjectRe = regexp.MustCompile(`(?m)^\s*(?:-\s+)?run:\s*.*\$\{\{\s*github\.event\.`)
 )
 
 func runChecks(d dep, workflows map[string][]byte, rs refScan, token string) []checkResult {
@@ -107,7 +110,7 @@ func checkDangerousTrigger(workflows map[string][]byte) checkResult {
 		if prTargetRe.Match(body) && checkoutPRRe.Match(body) {
 			return checkResult{"dangerous-trigger", checkFail, name + ": pull_request_target + PR checkout"}
 		}
-		if findRunInjection(body) >= 0 {
+		if _, _, found := findRunInjection(body); found {
 			return checkResult{"dangerous-trigger", checkFail, name + ": github.event in run:"}
 		}
 	}
