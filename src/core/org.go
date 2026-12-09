@@ -198,6 +198,9 @@ func (o *OrgFlags) processRepo(host hostProvider, repo hostRepo) RepoResult {
 		return result
 	}
 
+	// Describe the change for reviewers before it is committed.
+	body := buildPRBody(dir, ghToken)
+
 	// dry-run: report what would change but don't push
 	if o.DryRun || !o.OpenPR {
 		result.Status = "pinned"
@@ -237,7 +240,7 @@ func (o *OrgFlags) processRepo(host hostProvider, repo hostRepo) RepoResult {
 		return result
 	}
 
-	prURL, mergeID, err := host.CreatePR(repo, o.Branch, base)
+	prURL, mergeID, err := host.CreatePR(repo, o.Branch, base, body)
 	if err != nil {
 		if open, prURL, mergeID, _ := host.PRExists(repo, o.Branch); open {
 			result.Status = "pr-open"
@@ -305,6 +308,7 @@ func (f *Flags) CreateLocalPR(dir string) (string, bool, error) {
 	}
 
 	prAlreadyOpen, existingPRUrl, existingMergeID, _ := host.PRExists(repo, branch)
+	body := buildPRBody(dir, f.GitHubToken)
 
 	// -B creates the branch if it doesn't exist, or resets it to HEAD if it does.
 	if out, err := exec.Command("git", "-C", dir, "checkout", "-B", branch).CombinedOutput(); err != nil {
@@ -324,7 +328,7 @@ func (f *Flags) CreateLocalPR(dir string) (string, bool, error) {
 		return existingPRUrl, true, nil
 	}
 
-	prURL, mergeID, err := host.CreatePR(repo, branch, base)
+	prURL, mergeID, err := host.CreatePR(repo, branch, base, body)
 	if err != nil {
 		if open, u, mid, _ := host.PRExists(repo, branch); open {
 			if f.AutoMerge && mid != "" {

@@ -23,7 +23,7 @@ type hostProvider interface {
 	ListRepos() ([]hostRepo, error)
 	RepoFromName(name string) (hostRepo, error)
 	PRExists(r hostRepo, branch string) (open bool, prURL, mergeID string, err error)
-	CreatePR(r hostRepo, head, base string) (prURL, mergeID string, err error)
+	CreatePR(r hostRepo, head, base, body string) (prURL, mergeID string, err error)
 	EnableAutoMerge(mergeID string) error
 	WaitForRateLimit(threshold int)
 }
@@ -124,11 +124,11 @@ func (h *githubHost) PRExists(r hostRepo, branch string) (bool, string, string, 
 	return true, "", "", nil
 }
 
-func (h *githubHost) CreatePR(r hostRepo, head, base string) (string, string, error) {
+func (h *githubHost) CreatePR(r hostRepo, head, base, body string) (string, string, error) {
 	u := fmt.Sprintf("https://api.github.com/repos/%s/pulls", r.id)
 	payload := map[string]string{
 		"title": "chore: pin dependencies to immutable SHAs via ghat",
-		"body":  prBody,
+		"body":  body,
 		"head":  head,
 		"base":  base,
 	}
@@ -254,11 +254,11 @@ func (h *gitlabHost) PRExists(r hostRepo, branch string) (bool, string, string, 
 	return true, "", "", nil
 }
 
-func (h *gitlabHost) CreatePR(r hostRepo, head, base string) (string, string, error) {
+func (h *gitlabHost) CreatePR(r hostRepo, head, base, body string) (string, string, error) {
 	u := h.api("/projects/" + r.id + "/merge_requests")
 	payload := map[string]interface{}{
 		"title":                "chore: pin dependencies to immutable SHAs via ghat",
-		"description":          prBody,
+		"description":          body,
 		"source_branch":        head,
 		"target_branch":        base,
 		"remove_source_branch": true,
