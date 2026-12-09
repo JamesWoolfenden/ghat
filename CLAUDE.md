@@ -73,13 +73,14 @@ All of these are unexported package-level symbols in `src/core/`:
 | `writeAllRe` | `gha.go` | matches `permissions: write-all` |
 | `prTargetRe` | `audit_checks.go` | matches `pull_request_target:` trigger |
 | `checkoutPRRe` | `audit_checks.go` | matches checkout of PR head ref |
-| `runInjectRe` | `audit_checks.go` | matches `github.event.*` in `run:` block |
+| `findRunInjection` | `inject.go` | finds untrusted `${{ }}` expressions in `run:` scripts (parses YAML) |
 | `parsePinnedRef` | `gha.go` | extracts SHA+tag from "sha # tag" format |
 | `parseSuppression` | `suppress.go` | parses `# ghat:suppress` annotation |
 
-## `runInjectRe` — both YAML step forms
+## `findRunInjection` — all `run:` forms
 
-`runInjectRe` was fixed (v0.1.32) to match both the compact and expanded `run:` forms:
+`findRunInjection` (`inject.go`) replaces the old `runInjectRe` regex (kept only as a fallback for workflows that do not parse as YAML). It parses the YAML and inspects each `run:` scalar, so it detects the
+compact, expanded and block-scalar `run:` forms:
 
 ```
 # compact (list-item dash on same line as run:)
@@ -88,12 +89,15 @@ All of these are unexported package-level symbols in `src/core/`:
 # expanded (run: on its own line under a named step)
 - name: greet
   run: echo ${{ github.event.issue.title }}
+
+# block scalar (injection on a continuation line)
+- run: |
+    echo ${{ github.event.issue.title }}
 ```
 
-Pattern: `` `(?m)^\s*(?:-\s+)?run:\s*.*\$\{\{\s*github\.event\.` ``
-
-**Known limitation**: multi-line `run: |` blocks where the injection is on a continuation
-line (not the `run:` line itself) are not detected by this regex.
+Block scalars (`|`, `>`) are covered because the whole scalar is inspected. It flags `github.event.*`
+and `github.head_ref`, plus `inputs.*` when the workflow has a `workflow_dispatch`,
+`workflow_call` or `issue_comment` trigger. Expressions passed via `env:` are not flagged.
 
 ## Suppression annotation
 
