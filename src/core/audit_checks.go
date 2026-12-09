@@ -24,6 +24,8 @@ type checkResult struct {
 // "risk" → active attack surface; "stale" → maintenance concern.
 var checkSeverity = map[string]string{
 	"signed-pin":        "stale",
+	"upstream-pin":      "risk",
+	"pin-comment":       "risk",
 	"ci-pinned":         "risk",
 	"permissions":       "risk",
 	"dangerous-trigger": "risk",
@@ -43,12 +45,21 @@ var (
 
 func runChecks(d dep, workflows map[string][]byte, rs refScan, token string) []checkResult {
 	var out []checkResult
-	out = append(out, checkSignedPin(d, token))
+	repoBody, _ := GetGithubBody(token, "https://api.github.com/repos/"+d.owner+"/"+d.repo)
+	repo, _ := repoBody.(map[string]interface{})
+	// A signature only counts when the commit really belongs to upstream, so
+	// signed-pin runs after (and is gated on) upstream-pin.
+	upstream := checkUpstreamPin(d, repo, token)
+	out = append(out, upstream)
+	out = append(out, checkPinComment(d, token))
+	if upstream.outcome == checkFail {
+		out = append(out, checkResult{"signed-pin", checkSkip, "pin not verified upstream"})
+	} else {
+		out = append(out, checkSignedPin(d, token))
+	}
 	out = append(out, checkCIPinned(rs))
 	out = append(out, checkPermissions(workflows))
 	out = append(out, checkDangerousTrigger(workflows))
-	repoBody, _ := GetGithubBody(token, "https://api.github.com/repos/"+d.owner+"/"+d.repo)
-	repo, _ := repoBody.(map[string]interface{})
 	out = append(out, checkMaintained(d, repo, token))
 	out = append(out, checkAlive(repo))
 	return out

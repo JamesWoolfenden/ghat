@@ -63,6 +63,13 @@ type StepAnalysis struct {
 	// Tag is the human-readable tag associated with SHA (from the
 	// "sha # tag" comment), or the raw floating tag when not yet pinned.
 	Tag string
+	// IsShortSHA is true when Ref is an abbreviated (7-39 char) commit SHA.
+	// Short prefixes are cheap to collide, so this is not an immutable pin.
+	IsShortSHA bool
+	// MissingTagComment is true when the step is SHA-pinned but carries no
+	// "# tag" comment, so a reviewer cannot check what the SHA represents.
+	// Informational only.
+	MissingTagComment bool
 	// Suppressed is true when the uses: line carries a # ghat:suppress
 	// annotation — the step is intentionally exempt from pinning.
 	Suppressed bool
@@ -288,7 +295,9 @@ func analyzeSteps(content []byte) []StepAnalysis {
 			} else {
 				// Floating tag or branch ref.
 				step.Tag = ref
+				step.IsShortSHA = isShortSHA(ref)
 			}
+			step.MissingTagComment = step.IsSHAPinned && step.Tag == ""
 		}
 
 		steps = append(steps, step)

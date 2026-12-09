@@ -41,6 +41,7 @@ type dep struct {
 	owner     string
 	repo      string
 	pinnedSHA string // the SHA *we* have pinned this dep to, if any
+	pinnedTag string // the "# tag" comment beside the pin, if any
 	skip      string
 }
 
@@ -473,7 +474,7 @@ func (f *Flags) collectGHADeps() []dep {
 	var deps []dep
 	for _, file := range f.Entries {
 		abs, _ := filepath.Abs(file)
-		if !strings.Contains(abs, githubWorkflowPath) {
+		if !strings.Contains(filepath.ToSlash(abs), githubWorkflowPath) {
 			continue
 		}
 		if ext := filepath.Ext(file); ext != yamlExtension && ext != yamlAltExtension {
@@ -508,6 +509,7 @@ func (f *Flags) collectGHADeps() []dep {
 			d := dep{source: SourceGHA, label: key, owner: parts[0], repo: parts[1]}
 			if shaRe.MatchString(ver) {
 				d.pinnedSHA = ver
+				d.pinnedTag = pinTagFromLine(line)
 			}
 			deps = append(deps, d)
 		}
@@ -525,6 +527,7 @@ func (f *Flags) collectPreCommitDeps() []dep {
 		log.Warn().Err(err).Msg("audit: failed to parse .pre-commit-config.yaml")
 		return nil
 	}
+	tags := preCommitPinTags(data)
 	var deps []dep
 	for _, r := range cfg.Repos {
 		if !strings.Contains(r.Repo, "://") {
@@ -538,6 +541,7 @@ func (f *Flags) collectPreCommitDeps() []dep {
 		d := dep{source: SourcePreCommit, label: r.Repo, owner: owner, repo: repo}
 		if shaRe.MatchString(r.Rev) {
 			d.pinnedSHA = r.Rev
+			d.pinnedTag = tags[r.Rev]
 		}
 		deps = append(deps, d)
 	}
