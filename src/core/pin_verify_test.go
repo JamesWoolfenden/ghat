@@ -4,6 +4,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -176,5 +178,90 @@ func TestPreCommitPinTags(t *testing.T) {
 	got := preCommitPinTags(data)
 	if got[upstreamSHA] != "v1.2.3" || got[forkSHA] != "v2.0.0" || got[otherSHA] != "" {
 		t.Errorf("preCommitPinTags = %v", got)
+	}
+}
+
+func TestVerifyPin(t *testing.T) {
+	fakeGitHub(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/repos/actions/checkout" {
+			_, _ = w.Write([]byte(`{"default_branch":"main"}`))
+			return
+		}
+		upstreamAPI(w, r)
+	})
+	base := dep{owner: "actions", repo: "checkout"}
+
+	tests := []struct {
+		name     string
+		sha, tag string
+		want     checkOutcome
+	}{
+		{"genuine pin with tag", upstreamSHA, "v4.2.2", checkPass},
+		{"genuine bare pin on default branch", upstreamSHA, "", checkPass},
+		{"fork-only sha", forkSHA, "v4.2.2", checkFail},
+		{"fork-only bare sha", forkSHA, "", checkFail},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			d := base
+			d.pinnedSHA, d.pinnedTag = tt.sha, tt.tag
+			if got := verifyPin(d, ""); got.outcome != tt.want {
+				t.Errorf("outcome = %v (%s), want %v", got.outcome, got.detail, tt.want)
+			}
+		})
+	}
+}
+
+func TestExistingPinSHA(t *testing.T) {
+	if got := existingPinSHA([]string{"a/b", upstreamSHA + " # v1"}, upstreamSHA); got != upstreamSHA {
+		t.Errorf("sha # tag: got %q", got)
+	}
+	if got := existingPinSHA([]string{"a/b", forkSHA}, ""); got != forkSHA {
+		t.Errorf("bare sha: got %q", got)
+	}
+	if got := existingPinSHA([]string{"a/b", "v4"}, ""); got != "" {
+		t.Errorf("tag ref: got %q, want empty", got)
+	}
+	if got := existingPinSHA([]string{"a/b"}, ""); got != "" {
+		t.Errorf("no ref: got %q, want empty", got)
+	}
+}
+
+// A workflow pinned to a fork-only SHA must be left exactly as it was.
+func TestUpdateGHA_RefusesForkPin(t *testing.T) {
+	fakeGitHub(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/repos/actions/checkout":
+			_, _ = w.Write([]byte(`{"default_branch":"main"}`))
+			return
+		case "/repos/actions/checkout/releases/latest":
+			// Without the refusal, swot would happily repin to this.
+			_, _ = w.Write([]byte(`{"tag_name":"v4.2.2"}`))
+			return
+		}
+		upstreamAPI(w, r)
+	})
+
+	for name, ref := range map[string]string{
+		"with tag comment": forkSHA + " # v4.2.2",
+		"bare sha":         forkSHA,
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			file := filepath.Join(dir, "ci.yml")
+			content := "on: [push]\npermissions:\n  contents: read\njobs:\n  j:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@" + ref + "\n"
+			if err := os.WriteFile(file, []byte(content), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			days := uint(0)
+			f := &Flags{File: file, Directory: dir, Days: &days, Entries: []string{file}, Update: true, ContinueOnError: true}
+			if err := f.UpdateGHA(file); err != nil {
+				t.Fatalf("UpdateGHA: %v", err)
+			}
+			got, _ := os.ReadFile(file)
+			if string(got) != content {
+				t.Errorf("fork pin was rewritten:\n%s", got)
+			}
+		})
 	}
 }

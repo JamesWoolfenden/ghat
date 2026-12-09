@@ -127,3 +127,48 @@ func preCommitPinTags(data []byte) map[string]string {
 	}
 	return tags
 }
+
+// ownerRepoParts splits "owner/repo[/path]" into [owner, repo]. Missing parts
+// come back empty so callers can index it safely.
+func ownerRepoParts(action string) [2]string {
+	parts := strings.SplitN(action, "/", 3)
+	var out [2]string
+	for i := 0; i < 2 && i < len(parts); i++ {
+		out[i] = parts[i]
+	}
+	return out
+}
+
+// existingPinSHA returns the commit SHA an action ref is already pinned to,
+// whether in "sha # tag" form (currentSHA) or as a bare 40-char SHA. action is
+// the "name@ref" split; it returns "" when the ref is not a SHA pin.
+func existingPinSHA(action []string, currentSHA string) string {
+	if currentSHA != "" {
+		return currentSHA
+	}
+	if len(action) > 1 {
+		if first := strings.Fields(action[1]); len(first) > 0 && shaRe.MatchString(first[0]) {
+			return first[0]
+		}
+	}
+	return ""
+}
+
+// verifyPin runs the upstream-pin check for a single dep, fetching the repo's
+// default branch only when the tag comment alone doesn't settle it. A lookup
+// failure is a skip, never a fail, so offline runs behave as before.
+func verifyPin(d dep, token string) checkResult {
+	if d.owner == "" || d.repo == "" {
+		return checkResult{"upstream-pin", checkSkip, "not an owner/repo action"}
+	}
+	res := checkUpstreamPin(d, nil, token)
+	if res.outcome != checkSkip || res.detail != "no default branch" {
+		return res
+	}
+	body, err := GetGithubBody(token, "https://api.github.com/repos/"+d.owner+"/"+d.repo)
+	if err != nil {
+		return checkResult{"upstream-pin", checkSkip, "lookup failed"}
+	}
+	repo, _ := body.(map[string]interface{})
+	return checkUpstreamPin(d, repo, token)
+}

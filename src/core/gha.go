@@ -218,6 +218,18 @@ func (f *Flags) UpdateGHA(file string) error {
 			currentSHA, currentTag = parsePinnedRef(action[1])
 		}
 
+		// Never rewrite over an existing pin that is not upstream's: a SHA that
+		// exists only in a fork, or whose tag comment is wrong, is how an
+		// imposter commit hides. Leave it untouched and say why.
+		if sha := existingPinSHA(action, currentSHA); sha != "" {
+			if res := verifyPin(dep{owner: ownerRepoParts(action[0])[0], repo: ownerRepoParts(action[0])[1], pinnedSHA: sha, pinnedTag: currentTag}, f.GitHubToken); res.outcome == checkFail {
+				log.Warn().Msgf("REFUSING to rewrite %s@%s: pinned SHA is not verified as upstream (%s). "+
+					"It may be a commit that exists only in a fork. Check it before unpinning or updating.",
+					action[0], shortSHA(sha), res.detail)
+				continue
+			}
+		}
+
 		// --pin-only: resolve the SHA for the current tag without upgrading.
 		if f.PinOnly {
 			currentRef := action[1]
