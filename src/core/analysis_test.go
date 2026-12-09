@@ -626,3 +626,26 @@ func TestAnalyzeWorkflow_InvalidYAML(t *testing.T) {
 		t.Errorf("invalid YAML should produce 0 jobs, got %d", len(a.Jobs))
 	}
 }
+
+func TestFindRunInjection(t *testing.T) {
+	tests := []struct {
+		name    string
+		content string
+		want    bool
+	}{
+		{"inline", "steps:\n  - run: echo ${{ github.event.issue.title }}\n", true},
+		{"block literal", "steps:\n  - name: x\n    run: |\n      echo hi\n      echo \"${{ github.event.issue.title }}\"\n", true},
+		{"block folded strip", "steps:\n  - run: >-\n      echo ${{ github.event.comment.body }}\n", true},
+		{"block after blank line", "steps:\n  - run: |\n      echo hi\n\n      echo ${{ github.event.issue.body }}\n", true},
+		{"safe block", "steps:\n  - run: |\n      echo hi\n    env:\n      T: ${{ github.event.issue.title }}\n", false},
+		{"expression after block ends", "steps:\n  - run: |\n      echo hi\n  - uses: x/y@v1\n    with:\n      v: ${{ github.event.issue.title }}\n", false},
+		{"no event", "steps:\n  - run: |\n      echo ${{ github.sha }}\n", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := findRunInjection([]byte(tt.content)) >= 0; got != tt.want {
+				t.Errorf("findRunInjection = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
