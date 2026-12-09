@@ -5,6 +5,11 @@ on:
     tags:
       - v*
 permissions: read-all
+# Release jobs must never restore from (or save to) the Actions cache: an
+# entry written by a lower-trust workflow could end up in shipped artifacts.
+# Enforced by the cache service for every action; the per-action cache: false
+# below is kept so linters and GHES copies of this workflow agree.
+cache-mode: none
 jobs:
   goreleaser:
     env:
@@ -16,12 +21,17 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Unshallow
         run: git fetch --prune --unshallow
       - name: Set up Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
+          # No cache in a release build: a cache written by a lower-trust
+          # workflow could otherwise end up in the shipped binaries.
+          cache: false
       - name: Import GPG key
         id: import_gpg
         uses: crazy-max/ghaction-import-gpg@a5df6135843fedd691afbe38f541d68ee155b7fb # v7.1.0
@@ -54,6 +64,8 @@ jobs:
       - goreleaser
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Publish to Registry
         uses: elgohr/Publish-Docker-Github-Action@1c2f28ccd9476e8a936ac9a1f287405504c93304 # v5
         env:
@@ -84,6 +96,7 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '20'
+          package-manager-cache: false
       - name: Install dependencies
         run: npm ci
         working-directory: editors/vscode

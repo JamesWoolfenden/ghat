@@ -13,7 +13,76 @@
 [![codecov](https://codecov.io/gh/JamesWoolfenden/ghat/graph/badge.svg?token=P9V791WMRE)](https://codecov.io/gh/JamesWoolfenden/ghat)
 [![OpenSSF Scorecard](https://api.securityscorecards.dev/projects/github.com/JamesWoolfenden/ghat/badge)](https://securityscorecards.dev/viewer/?uri=github.com/JamesWoolfenden/ghat)
 
-Ghat is a tool (GHAT) for updating dependencies in GitHub Actions, GitLab CI/CD, Kubernetes manifests, **managing Terraform module and provider versions**, and pre-commit configs. It replaces insecure mutable tags with immutable commit hashes and container image digests, and updates provider versions to their latest stable releases:
+Ghat pins everything your pipelines pull in to an immutable reference: **Terraform modules and providers**, GitHub Actions, GitLab CI and Kubernetes images, and pre-commit hooks. It runs as one binary, with no bot or hosted service.
+
+```shell
+ghat sweep -d .          # pin every supported file type in this repo
+ghat swot -d . --stable 14   # pin actions, but only to releases at least 14 days old
+```
+
+## Why ghat?
+
+Renovate and Dependabot are good at keeping dependencies up to date through pull requests. Ghat is for making what you already have immutable, wherever you run it:
+
+- **Terraform modules pinned to a commit.** A registry `version = "0.3.12"` is a pointer the publisher can move. Ghat rewrites it as a `git::` source pinned to a commit SHA, and pins providers to exact versions ([example](#terraform-modules)).
+- **Moved-tag detection.** If a tag you already pinned now points to a different commit, ghat warns you. That is how the tj-actions/changed-files compromise worked ([details](#tag-mutation-detection)).
+- **A release cooldown with no bot.** `--stable N` only accepts action releases that are at least N days old, and it works the same in a local run, a pre-commit hook or CI.
+- **More than GitHub Actions.** It also covers GitLab CI images, Kubernetes manifests, Dockerfiles and pre-commit hooks, from one command.
+- **Runs anywhere.** Use it locally, as a pre-commit hook, as a GitHub Action, or across a whole org in one go with [`ghat org`](#org).
+- **Risk scoring.** [`ghat audit`](#audit) flags stale or risky dependencies before you pin them.
+
+> **New to ghat?** Start with the [hands-on tutorial](TUTORIAL.md). It walks you from your first pin to an org-wide rollout.
+
+## What it changes
+
+### Terraform modules
+
+```terraform
+module "ip" {
+  source      = "JamesWoolfenden/ip/http"
+  version     = "0.3.12"
+  permissions = "pike"
+}
+```
+
+Becomes:
+
+```terraform
+module "ip" {
+  source      = "git::https://github.com/JamesWoolfenden/terraform-http-ip.git?ref=a6cf071d14365133f48ed161812c14b00ad3c692"
+  permissions = "pike"
+}
+```
+
+### Terraform providers
+
+Ghat queries the Terraform Registry and pins each provider to its latest stable release:
+
+```hcl
+terraform {
+  required_providers {
+    aws = {
+      source  = "hashicorp/aws"
+      version = "~> 5.0"
+    }
+  }
+}
+```
+
+Becomes:
+
+```hcl
+terraform {
+  required_providers {
+    aws = {
+      source  = "hashicorp/aws"
+      version = "6.22.1"
+    }
+  }
+}
+```
+
+### GitHub Actions
 
 ```yml
    ## sets up go based on the version
@@ -43,7 +112,9 @@ Becomes
 
 Ghat will use your GitHub credentials, if available, from your environment using the environmental variables GITHUB_TOKEN or GITHUB_API, but it can also drop back to anonymous access, the drawback is that this is severely rate limited by gitHub.
 
-Ghat also manages GitLab CI/CD container images by replacing mutable tags with immutable SHA256 digests:
+### GitLab CI images
+
+Ghat replaces mutable image tags with immutable SHA256 digests:
 
 ```yaml
 build-job:
@@ -63,58 +134,12 @@ build-job:
     - go build
 ```
 
-It manages Terraform provider versions by querying the Terraform Registry and updating to the latest stable versions:
-
-```hcl
-terraform {
-  required_providers {
-    aws = {
-      source  = "hashicorp/aws"
-      version = "~> 5.0"
-    }
-  }
-}
-```
-
-Becomes:
-
-```hcl
-terraform {
-  required_providers {
-    aws = {
-      source  = "hashicorp/aws"
-      version = "6.22.1"
-    }
-  }
-}
-```
-
-And it manages Terraform modules, to give you the most secure reference, so:
-
-```terraform
-module "ip" {
-  source      = "JamesWoolfenden/ip/http"
-  version     = "0.3.12"
-  permissions = "pike"
-}
-```
-
-Becomes:
-
-```terraform
-module "ip" {
-  source      = "git::https://github.com/JamesWoolfenden/terraform-http-ip.git?ref=a6cf071d14365133f48ed161812c14b00ad3c692"
-  permissions = "pike"
-}
-
-```
-
-> **New to ghat?** Start with the [hands-on tutorial](TUTORIAL.md) — it walks you from first pin to org-wide rollout.
-
 ## Table of Contents
 
 <!--toc:start-->
 - [ghat](#ghat)
+  - [Why ghat?](#why-ghat)
+  - [What it changes](#what-it-changes)
   - [Table of Contents](#table-of-contents)
   - [Install](#install)
     - [MacOS](#macos)
