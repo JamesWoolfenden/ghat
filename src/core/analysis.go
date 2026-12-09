@@ -209,10 +209,10 @@ func AnalyzeWorkflow(filename string, content []byte) WorkflowAnalysis {
 		}
 	}
 	if !a.HasDangerousTrigger {
-		if loc := runInjectRe.FindIndex(content); loc != nil {
+		if line, expr, found := findRunInjection(content); found {
 			a.HasDangerousTrigger = true
-			a.DangerousTriggerDesc = filename + ": github.event.* interpolated into run:"
-			a.DangerousTriggerLine = offsetToLine(content, loc[0])
+			a.DangerousTriggerDesc = filename + ": ${{ " + expr + " }} interpolated into run:"
+			a.DangerousTriggerLine = line
 		}
 	}
 
