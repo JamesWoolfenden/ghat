@@ -257,10 +257,18 @@ func (f *Flags) UpdateGHA(file string) error {
 			continue
 		}
 
-		body, err := getPayload(action[0], f.GitHubToken, f.Days)
+		// A known advisory on the pinned version lifts the --stable cooldown:
+		// security fixes are not delayed.
+		pinnedVersion := currentTag
+		if pinnedVersion == "" && currentSHA == "" && len(action) > 1 {
+			pinnedVersion = action[1]
+		}
+		days := effectiveDays(action[0], pinnedVersion, f.Days)
+
+		body, err := getPayload(action[0], f.GitHubToken, days)
 
 		if err != nil {
-			body, err = getPayload(ownerRepo(action[0]), f.GitHubToken, f.Days)
+			body, err = getPayload(ownerRepo(action[0]), f.GitHubToken, days)
 			if err != nil {
 				if f.ContinueOnError {
 					log.Info().Err(err).Msgf("skipping action %s", action[0])
