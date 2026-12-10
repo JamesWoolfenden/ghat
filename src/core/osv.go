@@ -84,3 +84,22 @@ func effectiveDays(action, pinnedRef string, days *uint) *uint {
 	zero := uint(0)
 	return &zero
 }
+
+// checkKnownAdvisory flags an Action pinned to a version that OSV lists as
+// affected by an advisory. Only GitHub Actions are covered for now.
+func checkKnownAdvisory(d dep) checkResult {
+	if d.source != SourceGHA {
+		return checkResult{"known-advisory", checkSkip, "not a GitHub Action"}
+	}
+	if d.pinnedTag == "" {
+		return checkResult{"known-advisory", checkSkip, "no version to look up"}
+	}
+	ids, err := actionAdvisories(d.owner+"/"+d.repo, d.pinnedTag)
+	if err != nil {
+		return checkResult{"known-advisory", checkSkip, "lookup failed"}
+	}
+	if len(ids) > 0 {
+		return checkResult{"known-advisory", checkFail, strings.Join(ids, ", ")}
+	}
+	return checkResult{"known-advisory", checkPass, ""}
+}

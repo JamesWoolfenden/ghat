@@ -94,3 +94,27 @@ func TestEffectiveDaysKeepsCooldownWhenOSVDown(t *testing.T) {
 		t.Fatalf("got %d, want 7", *got)
 	}
 }
+
+func TestCheckKnownAdvisory(t *testing.T) {
+	hits := 0
+	osvServer(t, `{"vulns":[{"id":"GHSA-aaaa-bbbb-cccc"}]}`, &hits)
+	gha := dep{source: SourceGHA, owner: "actions", repo: "checkout", pinnedTag: "v4.0.0"}
+
+	if c := checkKnownAdvisory(gha); c.outcome != checkFail || c.detail != "GHSA-aaaa-bbbb-cccc" {
+		t.Fatalf("affected pin: %+v", c)
+	}
+	if got := bucket([]checkResult{checkKnownAdvisory(gha)}); got != "RISK" {
+		t.Fatalf("bucket = %s, want RISK", got)
+	}
+	gha.pinnedTag = "v3.0.0"
+	if c := checkKnownAdvisory(gha); c.outcome != checkPass {
+		t.Fatalf("unaffected pin: %+v", c)
+	}
+	gha.pinnedTag = ""
+	if c := checkKnownAdvisory(gha); c.outcome != checkSkip {
+		t.Fatalf("no tag should skip: %+v", c)
+	}
+	if c := checkKnownAdvisory(dep{source: SourceGo, pinnedTag: "v4.0.0"}); c.outcome != checkSkip {
+		t.Fatalf("non-action should skip: %+v", c)
+	}
+}

@@ -28,6 +28,7 @@ var checkSeverity = map[string]string{
 	"pin-comment":       "risk",
 	"ci-pinned":         "risk",
 	"permissions":       "risk",
+	"known-advisory":    "risk",
 	"dangerous-trigger": "risk",
 	"maintained":        "stale",
 	"alive":             "stale",
@@ -58,6 +59,7 @@ func runChecks(d dep, workflows map[string][]byte, rs refScan, token string) []c
 		out = append(out, checkSignedPin(d, token))
 	}
 	out = append(out, checkCIPinned(rs))
+	out = append(out, checkKnownAdvisory(d))
 	out = append(out, checkPermissions(workflows))
 	out = append(out, checkDangerousTrigger(workflows))
 	out = append(out, checkMaintained(d, repo, token))
