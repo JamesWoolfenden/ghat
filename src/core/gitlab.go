@@ -330,6 +330,10 @@ func (f *Flags) bestSemanticTag(ref ImageReference) string {
 		return "latest"
 	}
 
+	if f.Days != nil && *f.Days > 0 {
+		return pickTagBefore(ref, tags, *f.Days)
+	}
+
 	best := tags[pickLatestTag(items)]
 	if best == "" {
 		return "latest"
@@ -348,6 +352,9 @@ func (f *Flags) bestSemanticTag(ref ImageReference) string {
 func (f *Flags) getImageDigest(ref *ImageReference) (string, error) {
 	if ref.TagImplicit {
 		ref.Tag = f.bestSemanticTag(*ref)
+		if ref.Tag == "" {
+			return "", fmt.Errorf("no tag of %s is old enough for the --stable cooldown", ref.Repository)
+		}
 		log.Info().Str("image", ref.Repository).Str("tag", ref.Tag).Msg("resolved implicit tag to best semantic version")
 	}
 

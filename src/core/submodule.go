@@ -118,7 +118,7 @@ func gitErr(op string, err error) error {
 func (f *Flags) latestSubmoduleSHA(url string) (sha, tag string, err error) {
 	if action, ok := strings.CutPrefix(url, GitHubPrefix); ok {
 		action = strings.TrimSuffix(action, ".git")
-		t, err := GetLatestTag(action, f.GitHubToken)
+		t, err := f.latestTag(action)
 		if err != nil {
 			return "", "", err
 		}

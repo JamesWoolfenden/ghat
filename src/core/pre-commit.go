@@ -168,7 +168,7 @@ func (f *Flags) UpdateHooks() error {
 			// pre-commit accepts `https://github.com/org/repo.git` but the
 			// REST API does not — /repos/org/repo.git/tags is a 404.
 			action := strings.TrimSuffix(strings.TrimPrefix(repoURL, GitHubPrefix), ".git")
-			tag, err := GetLatestTag(action, f.GitHubToken)
+			tag, err := f.latestTag(action)
 
 			if err != nil {
 				log.Info().Msgf("failed to find %s", item.Repo)

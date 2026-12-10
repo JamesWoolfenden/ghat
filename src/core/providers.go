@@ -93,7 +93,7 @@ func (f *Flags) UpdateProvider(file string) error {
 						}
 
 						// Get latest version
-						latestVersion, err := getLatestProviderVersion(provider.Namespace, provider.Type)
+						latestVersion, err := f.providerLatest(provider.Namespace, provider.Type)
 						if err != nil {
 							log.Warn().Err(err).
 								Str("provider", provider.Source).

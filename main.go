@@ -913,6 +913,10 @@ var orgCmd = &cli.Command{
 			Usage: "HTTP timeout for GitHub API calls (e.g. 30s, 2m)",
 			Value: 30 * time.Second,
 		},
+		&cli.UintFlag{
+			Name:  "stable",
+			Usage: "use releases from N days ago (more stable)",
+		},
 	},
 	Action: func(c *cli.Context) error {
 		if t := c.Duration("timeout"); t > 0 {
@@ -932,6 +936,7 @@ var orgCmd = &cli.Command{
 			AutoMerge:   c.Bool("auto-merge"),
 			Threshold:   c.Int("rate-threshold"),
 			Parallelism: c.Int("parallelism"),
+			Stable:      c.Uint("stable"),
 		}
 		if flags.Token == "" {
 			if strings.EqualFold(flags.Provider, "gitlab") {

@@ -588,7 +588,9 @@ func GetLatestRelease(action string, gitHubToken string) (interface{}, error) {
 	return GetGithubBody(gitHubToken, url)
 }
 
-func GetLatestTag(action string, gitHubToken string) (interface{}, error) {
+// listTags returns up to maxPages pages of an action's tags, newest-first as the
+// API orders them.
+func listTags(action string, gitHubToken string) ([]interface{}, error) {
 	const maxPages = 5
 	url := "https://api.github.com/repos/" + action + "/tags?per_page=100"
 	var tagged []interface{}
@@ -608,7 +610,14 @@ func GetLatestTag(action string, gitHubToken string) (interface{}, error) {
 	if len(tagged) == 0 {
 		return nil, fmt.Errorf("repo %s has no tags", action)
 	}
+	return tagged, nil
+}
 
+func GetLatestTag(action string, gitHubToken string) (interface{}, error) {
+	tagged, err := listTags(action, gitHubToken)
+	if err != nil {
+		return nil, err
+	}
 	return tagged[pickLatestTag(tagged)], nil
 }
 

@@ -418,7 +418,7 @@ func (f *Flags) GetGithubLatestHash(newModule string) (string, string, error) {
 		return "", "", fmt.Errorf("modules string doesnt end in .git")
 	}
 
-	payload, err := GetLatestTag(action[0], f.GitHubToken)
+	payload, err := f.latestTag(action[0])
 
 	if err != nil {
 		return "", "", err

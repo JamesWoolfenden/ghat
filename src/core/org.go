@@ -27,8 +27,9 @@ type OrgFlags struct {
 	DryRun      bool
 	OpenPR      bool
 	AutoMerge   bool
-	Threshold   int // pause when fewer than this many API requests remain
-	Parallelism int // number of repos to process concurrently (0/1 = sequential)
+	Threshold   int  // pause when fewer than this many API requests remain
+	Stable      uint // --stable cooldown in days applied to every update (0 = none)
+	Parallelism int  // number of repos to process concurrently (0/1 = sequential)
 }
 
 type RepoResult struct {
@@ -176,7 +177,7 @@ func (o *OrgFlags) processRepo(host hostProvider, repo hostRepo) RepoResult {
 		ContinueOnError: true,
 		Silent:          true,
 	}
-	var days uint
+	days := o.Stable
 	myFlags.Days = &days
 	if err := myFlags.InitializeCache(); err != nil {
 		result.Status = "error"
