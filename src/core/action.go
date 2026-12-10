@@ -17,16 +17,17 @@ func label(verb string, err error) error {
 }
 
 const (
-	ActionSwipe = "swipe"
-	ActionSwot  = "swot"
-	ActionSift  = "sift"
-	ActionStun  = "stun"
-	ActionShake = "shake"
-	ActionKube  = "kube"
-	ActionDock  = "dock"
-	ActionSweep = "sweep"
-	ActionSub   = "sub"
-	ActionAudit = "audit"
+	ActionSwipe  = "swipe"
+	ActionSwot   = "swot"
+	ActionSift   = "sift"
+	ActionStun   = "stun"
+	ActionShake  = "shake"
+	ActionKube   = "kube"
+	ActionDock   = "dock"
+	ActionSweep  = "sweep"
+	ActionSub    = "sub"
+	ActionAudit  = "audit"
+	ActionHarden = "harden"
 )
 
 func (f *Flags) Action(action string) error {
@@ -136,6 +137,8 @@ func executeAction(action string, f *Flags) error {
 		return f.UpdateSubmodules()
 	case ActionAudit:
 		return f.Audit()
+	case ActionHarden:
+		return f.Harden()
 	case ActionSweep:
 		return errors.Join(
 			label(ActionSwot, f.UpdateGHAS()),

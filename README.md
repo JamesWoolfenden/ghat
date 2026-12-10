@@ -160,6 +160,7 @@ build-job:
     - [sift](#sift)
     - [kube](#kube)
     - [sweep](#sweep)
+    - [harden](#harden)
     - [audit](#audit)
     - [org](#org)
     - [pre-commit](#pre-commit)
@@ -559,6 +560,21 @@ ghat sweep -d .
 ```
 
 Useful in CI when you don't want to enumerate which file types a repo contains.
+
+### harden
+
+Applies the mechanical workflow hardening fixes that auditors such as [zizmor](https://github.com/zizmorcore/zizmor) report but do not fix:
+
+- adds `persist-credentials: false` to `actions/checkout` steps (jobs that push or open PRs are left alone and reported)
+- adds top-level `cache-mode: none` to release workflows (tag pushes and `release` triggers)
+- reports, without changing, `cache-mode: write` on low-trust triggers and `permissions: read-all` on `pull_request` workflows
+
+```shell
+ghat harden -d . --dry-run
+ghat harden -d .
+```
+
+ghat is not a general auditor. Run zizmor for a full audit and use `ghat harden` to fix what it can. `swot` also pins `uses: docker://image:tag` steps to `docker://image@sha256:...`.
 
 ### audit
 

@@ -179,6 +179,14 @@ func (f *Flags) UpdateGHA(file string) error {
 			}
 		}
 
+		// docker:// refs resolve against a container registry, not GitHub.
+		if strings.HasPrefix(action[0], "docker://") {
+			if next, changed := f.pinDockerAction(replacement, match[0], match[1]); changed {
+				replacement = next
+			}
+			continue
+		}
+
 		// Local/composite action path or docker:// ref — nothing to resolve on GitHub.
 		if strings.HasPrefix(action[0], ".") || strings.HasPrefix(action[0], "/") || strings.HasPrefix(action[0], "docker://") {
 			continue

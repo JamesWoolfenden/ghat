@@ -1,0 +1,202 @@
+package core
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"gopkg.in/yaml.v3"
+)
+
+func mustHarden(t *testing.T, in string) (string, HardenResult) {
+	t.Helper()
+	out, res, err := HardenWorkflow([]byte(in))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var v any
+	if err := yaml.Unmarshal(out, &v); err != nil {
+		t.Fatalf("output is not valid YAML: %v\n%s", err, out)
+	}
+	return string(out), res
+}
+
+func TestHardenAddsPersistCredentialsWithoutWith(t *testing.T) {
+	in := "on: push\njobs:\n  build:\n    steps:\n      - uses: actions/checkout@abc # v4\n      - run: make\n"
+	out, res := mustHarden(t, in)
+	want := "      - uses: actions/checkout@abc # v4\n        with:\n          persist-credentials: false\n      - run: make\n"
+	if !strings.Contains(out, want) {
+		t.Fatalf("got:\n%s", out)
+	}
+	if len(res.Fixes) != 1 {
+		t.Fatalf("fixes = %v", res.Fixes)
+	}
+}
+
+func TestHardenAddsToExistingWith(t *testing.T) {
+	in := "on: push\njobs:\n  build:\n    steps:\n      - name: co\n        uses: actions/checkout@abc\n        with:\n          fetch-depth: 0\n"
+	out, _ := mustHarden(t, in)
+	if !strings.Contains(out, "        with:\n          persist-credentials: false\n          fetch-depth: 0\n") {
+		t.Fatalf("got:\n%s", out)
+	}
+}
+
+func TestHardenLeavesExistingSettingAlone(t *testing.T) {
+	in := "on: push\njobs:\n  b:\n    steps:\n      - uses: actions/checkout@abc\n        with:\n          persist-credentials: true\n"
+	out, res := mustHarden(t, in)
+	if out != in || len(res.Fixes) != 0 {
+		t.Fatalf("must not touch an explicit setting:\n%s %v", out, res)
+	}
+}
+
+func TestHardenSkipsAndReportsPushingJobs(t *testing.T) {
+	for _, step := range []string{"      - run: git push origin HEAD\n", "      - uses: peter-evans/create-pull-request@abc\n"} {
+		in := "on: push\njobs:\n  b:\n    steps:\n      - uses: actions/checkout@abc\n" + step
+		out, res := mustHarden(t, in)
+		if out != in {
+			t.Fatalf("pushing job was changed:\n%s", out)
+		}
+		if len(res.Reports) != 1 {
+			t.Fatalf("reports = %v", res.Reports)
+		}
+	}
+}
+
+func TestHardenCacheModeOnReleaseWorkflows(t *testing.T) {
+	for _, on := range []string{"on:\n  push:\n    tags: ['v*']\n", "on:\n  release:\n    types: [published]\n"} {
+		in := on + "\njobs:\n  b:\n    steps:\n      - run: make\n"
+		out, res := mustHarden(t, in)
+		if !strings.Contains(out, "cache-mode: none\n\njobs:") || len(res.Fixes) != 1 {
+			t.Fatalf("got:\n%s %v", out, res)
+		}
+	}
+	// not a release workflow, or already set
+	plain := "on: push\njobs:\n  b:\n    steps:\n      - run: make\n"
+	if out, _ := mustHarden(t, plain); strings.Contains(out, "cache-mode") {
+		t.Fatal("cache-mode added to a non-release workflow")
+	}
+	set := "on:\n  release:\n    types: [published]\ncache-mode: read\njobs:\n  b:\n    steps:\n      - run: x\n"
+	if out, _ := mustHarden(t, set); out != set {
+		t.Fatal("existing cache-mode overwritten")
+	}
+}
+
+func TestHardenReportsRiskyCacheModeAndReadAll(t *testing.T) {
+	in := "on: pull_request_target\ncache-mode: write\npermissions: read-all\njobs:\n  b:\n    steps:\n      - run: x\n"
+	out, res := mustHarden(t, in)
+	if out != in || len(res.Reports) != 1 {
+		t.Fatalf("out changed or wrong reports: %v", res.Reports)
+	}
+	in = "on: pull_request\npermissions: read-all\njobs:\n  b:\n    steps:\n      - run: x\n"
+	if _, res = mustHarden(t, in); len(res.Reports) != 1 || !strings.Contains(res.Reports[0], "contents: read") {
+		t.Fatalf("reports = %v", res.Reports)
+	}
+}
+
+func TestHardenPreservesCRLFAndIsIdempotent(t *testing.T) {
+	in := strings.ReplaceAll("on: push\njobs:\n  b:\n    steps:\n      - uses: actions/checkout@abc\n", "\n", "\r\n")
+	out, _ := mustHarden(t, in)
+	if strings.Contains(strings.ReplaceAll(out, "\r\n", ""), "\n") {
+		t.Fatalf("mixed line endings: %q", out)
+	}
+	again, res := mustHarden(t, out)
+	if again != out || len(res.Fixes) != 0 {
+		t.Fatalf("second run changed things: %v", res.Fixes)
+	}
+}
+
+func TestHardenNoTrailingNewline(t *testing.T) {
+	in := "on: push\njobs:\n  b:\n    steps:\n      - uses: actions/checkout@abc"
+	out, _ := mustHarden(t, in)
+	if !strings.Contains(out, "persist-credentials: false") {
+		t.Fatalf("got %q", out)
+	}
+}
+
+func TestFlagsHardenWritesAndDryRunDoesNot(t *testing.T) {
+	dir := t.TempDir()
+	wf := filepath.Join(dir, ".github", "workflows")
+	if err := os.MkdirAll(wf, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(wf, "ci.yml")
+	src := "on: push\njobs:\n  b:\n    steps:\n      - uses: actions/checkout@abc\n"
+	if err := os.WriteFile(file, []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	f := NewFlags()
+	f.Directory = dir
+	f.DryRun = true
+	if err := f.Action(ActionHarden); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := os.ReadFile(file); string(got) != src {
+		t.Fatal("dry run modified the file")
+	}
+
+	f = NewFlags()
+	f.Directory = dir
+	if err := f.Action(ActionHarden); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := os.ReadFile(file)
+	if !strings.Contains(string(got), "persist-credentials: false") {
+		t.Fatalf("not hardened:\n%s", got)
+	}
+}
+
+func TestVendoredPath(t *testing.T) {
+	for p, want := range map[string]bool{
+		"/r/.github/workflows/ci.yml":                      false,
+		"/r/node_modules/x/.github/workflows/ci.yml":       true,
+		"C:\\r\\vendor\\y\\.github\\workflows\\ci.yml":     true,
+		"/r/.terraform/modules/m/.github/workflows/ci.yml": true,
+		"/r/vendors/.github/workflows/ci.yml":              false,
+	} {
+		if got := vendoredPath(p); got != want {
+			t.Errorf("%s: got %v want %v", p, got, want)
+		}
+	}
+}
+
+func TestPinDockerAction(t *testing.T) {
+	stubImageDigests(t, "sha256:abc123")
+	f := NewFlags()
+	src := "jobs:\n  a:\n    steps:\n      - uses: docker://alpine:3.19 # old note\n      - uses: docker://ghcr.io/o/i:1.2.3\n      - uses: docker://alpine:3.190\n"
+
+	out := src
+	for _, l := range []string{"uses: docker://alpine:3.19 # old note", "uses: docker://ghcr.io/o/i:1.2.3"} {
+		parts := strings.SplitN(l, "uses:", 2)
+		next, changed := f.pinDockerAction(out, l, parts[1])
+		if !changed {
+			t.Fatalf("not pinned: %s", l)
+		}
+		out = next
+	}
+	for _, want := range []string{
+		"- uses: docker://alpine@sha256:abc123 # 3.19\n",
+		"- uses: docker://ghcr.io/o/i@sha256:abc123 # 1.2.3\n",
+		"- uses: docker://alpine:3.190\n", // a longer tag sharing a prefix is untouched
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q in:\n%s", want, out)
+		}
+	}
+}
+
+func TestPinDockerActionLeavesPinnedAndSuppressed(t *testing.T) {
+	stubImageDigests(t, "sha256:abc123")
+	f := NewFlags()
+	for _, l := range []string{
+		"uses: docker://alpine@sha256:def",
+		"uses: docker://alpine:3.19 # ghat:suppress",
+		`uses: "docker://alpine:3.19"`,
+	} {
+		parts := strings.SplitN(l, "uses:", 2)
+		if out, changed := f.pinDockerAction(l, l, parts[1]); changed || out != l {
+			t.Errorf("should be untouched: %s -> %s", l, out)
+		}
+	}
+}

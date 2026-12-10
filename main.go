@@ -203,6 +203,7 @@ func main() {
 			shakeCmd,
 			cacheCmd,
 			swotCmd,
+			hardenCmd,
 			kubeCmd,
 			dockCmd,
 			subCmd,
@@ -233,6 +234,26 @@ func main() {
 }
 
 // Add these flags to your CLI commands (swot, swipe, sift)
+
+var hardenCmd = &cli.Command{
+	Name:  "harden",
+	Usage: "applies mechanical workflow hardening (persist-credentials, cache-mode) and reports findings needing a decision",
+	Flags: []cli.Flag{
+		&cli.StringFlag{Name: "directory", Aliases: []string{"d"}, Usage: "Directory to scan for workflow files"},
+		&cli.StringFlag{Name: "file", Aliases: []string{"f"}, Usage: "Specific workflow file to harden"},
+		&cli.StringFlag{Name: "exclude", Usage: "regex pattern; matching scanned paths are skipped"},
+		&cli.BoolFlag{Name: "dry-run", Aliases: []string{"dryrun"}, Usage: "Show changes without modifying files"},
+	},
+	Action: func(c *cli.Context) error {
+		myFlags := core.NewFlags()
+		myFlags.Directory = c.String("directory")
+		myFlags.File = c.String("file")
+		myFlags.Exclude = c.String("exclude")
+		myFlags.DryRun = c.Bool("dry-run")
+
+		return myFlags.Action(core.ActionHarden)
+	},
+}
 
 // Example for the swot command:
 var swotCmd = &cli.Command{

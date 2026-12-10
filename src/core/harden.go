@@ -1,0 +1,318 @@
+package core
+
+import (
+	"bytes"
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strings"
+
+	"github.com/rs/zerolog/log"
+	"gopkg.in/yaml.v3"
+)
+
+// HardenResult describes what HardenWorkflow did to a workflow.
+type HardenResult struct {
+	Fixes   []string // changes made
+	Reports []string // findings left for a human to decide
+}
+
+var (
+	// pushesRe finds steps that need the checkout's credentials afterwards.
+	pushesRe = regexp.MustCompile(`\bgit\s+(?:push|commit|tag)\b|\bgh\s+(?:pr|release)\s+(?:create|upload)\b`)
+	// pushActions are actions that push or open PRs with the checkout's token.
+	pushActions = []string{"create-pull-request", "git-auto-commit", "add-and-commit", "github-push-action"}
+	// lowTrustTriggers run with a token or in a context an outsider can influence.
+	lowTrustTriggers = []string{"pull_request_target", "issue_comment", "issues", "workflow_run"}
+)
+
+type insertion struct {
+	after int // 1-based line to insert after (0 = before line 1)
+	text  []string
+}
+
+// HardenWorkflow applies the mechanical, low-risk workflow hardening fixes and
+// reports the ones that need a decision. It edits text rather than
+// re-serialising, so comments and layout survive.
+func HardenWorkflow(content []byte) ([]byte, HardenResult, error) {
+	var res HardenResult
+	var root yaml.Node
+	if err := yaml.Unmarshal(content, &root); err != nil {
+		return content, res, fmt.Errorf("not valid YAML: %w", err)
+	}
+	if len(root.Content) == 0 || root.Content[0].Kind != yaml.MappingNode {
+		return content, res, nil
+	}
+	top := root.Content[0]
+
+	eol := "\n"
+	if bytes.Contains(content, []byte("\r\n")) {
+		eol = "\r\n"
+	}
+
+	triggers := workflowTriggers(top)
+	var ins []insertion
+
+	// persist-credentials: false on checkout, unless the job pushes.
+	if jobs := mapValue(top, "jobs"); jobs != nil && jobs.Kind == yaml.MappingNode {
+		for i := 0; i+1 < len(jobs.Content); i += 2 {
+			jobName := jobs.Content[i].Value
+			steps := mapValue(jobs.Content[i+1], "steps")
+			if steps == nil || steps.Kind != yaml.SequenceNode {
+				continue
+			}
+			pushes := jobPushes(steps)
+			for _, step := range steps.Content {
+				uses := mapValue(step, "uses")
+				if uses == nil || !isCheckout(uses.Value) {
+					continue
+				}
+				with := mapValue(step, "with")
+				if with != nil && mapValue(with, "persist-credentials") != nil {
+					continue
+				}
+				if pushes {
+					res.Reports = append(res.Reports, fmt.Sprintf("job %q: checkout keeps credentials because the job pushes or opens a PR (line %d)", jobName, uses.Line))
+					continue
+				}
+				useKey := mapKeyNode(step, "uses")
+				col := useKey.Column
+				switch {
+				case with == nil:
+					ins = append(ins, insertion{uses.Line, []string{
+						strings.Repeat(" ", col-1) + "with:",
+						strings.Repeat(" ", col-1+2) + "persist-credentials: false",
+					}})
+				case with.Kind == yaml.MappingNode && len(with.Content) > 0:
+					first := with.Content[0]
+					ins = append(ins, insertion{mapKeyNode(step, "with").Line, []string{
+						strings.Repeat(" ", first.Column-1) + "persist-credentials: false",
+					}})
+				default:
+					res.Reports = append(res.Reports, fmt.Sprintf("job %q: cannot add persist-credentials to the flow-style with: on line %d", jobName, uses.Line))
+					continue
+				}
+				res.Fixes = append(res.Fixes, fmt.Sprintf("job %q: set persist-credentials: false on checkout (line %d)", jobName, uses.Line))
+			}
+		}
+	}
+
+	// cache-mode: none for workflows that publish releases.
+	cm := mapValue(top, "cache-mode")
+	if isReleaseWorkflow(top) && cm == nil {
+		if jobsKey := mapKeyNode(top, "jobs"); jobsKey != nil {
+			ins = append(ins, insertion{jobsKey.Line - 1, []string{"cache-mode: none", ""}})
+			res.Fixes = append(res.Fixes, "set top-level cache-mode: none (release workflow)")
+		}
+	}
+
+	// Report-only findings.
+	for _, t := range lowTrustTriggers {
+		if _, ok := triggers[t]; !ok {
+			continue
+		}
+		if cm != nil && (cm.Value == "write" || cm.Value == "write-only") {
+			res.Reports = append(res.Reports, fmt.Sprintf("cache-mode: %s on a %s workflow lets untrusted runs poison the cache", cm.Value, t))
+		}
+	}
+	if p := mapValue(top, "permissions"); p != nil && p.Kind == yaml.ScalarNode && p.Value == "read-all" {
+		if _, ok := triggers["pull_request"]; ok {
+			res.Reports = append(res.Reports, fmt.Sprintf("permissions: read-all on a pull_request workflow (line %d): consider contents: read", p.Line))
+		}
+	}
+
+	return applyInsertions(content, ins, eol), res, nil
+}
+
+func applyInsertions(content []byte, ins []insertion, eol string) []byte {
+	if len(ins) == 0 {
+		return content
+	}
+	lines := strings.SplitAfter(string(content), "\n")
+	sort.SliceStable(ins, func(i, j int) bool { return ins[i].after > ins[j].after })
+	for _, in := range ins {
+		var add []string
+		for _, l := range in.text {
+			add = append(add, l+eol)
+		}
+		at := in.after
+		if at > len(lines) {
+			at = len(lines)
+		}
+		// A final line with no newline needs one before anything follows it.
+		if at > 0 && !strings.HasSuffix(lines[at-1], "\n") {
+			lines[at-1] += eol
+		}
+		lines = append(lines[:at], append(add, lines[at:]...)...)
+	}
+	return []byte(strings.Join(lines, ""))
+}
+
+func isCheckout(uses string) bool {
+	return strings.HasPrefix(strings.ToLower(uses), "actions/checkout@")
+}
+
+func jobPushes(steps *yaml.Node) bool {
+	for _, s := range steps.Content {
+		if run := mapValue(s, "run"); run != nil && pushesRe.MatchString(run.Value) {
+			return true
+		}
+		if u := mapValue(s, "uses"); u != nil {
+			for _, a := range pushActions {
+				if strings.Contains(u.Value, a) {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+// workflowTriggers returns the on: triggers as a set; the value is the
+// trigger's config node, or nil.
+func workflowTriggers(top *yaml.Node) map[string]*yaml.Node {
+	out := map[string]*yaml.Node{}
+	on := mapValue(top, "on")
+	if on == nil {
+		return out
+	}
+	switch on.Kind {
+	case yaml.ScalarNode:
+		out[on.Value] = nil
+	case yaml.SequenceNode:
+		for _, n := range on.Content {
+			out[n.Value] = nil
+		}
+	case yaml.MappingNode:
+		for i := 0; i+1 < len(on.Content); i += 2 {
+			out[on.Content[i].Value] = on.Content[i+1]
+		}
+	}
+	return out
+}
+
+// isReleaseWorkflow: triggered by a release or a tag push.
+func isReleaseWorkflow(top *yaml.Node) bool {
+	tr := workflowTriggers(top)
+	if _, ok := tr["release"]; ok {
+		return true
+	}
+	if push, ok := tr["push"]; ok && push != nil {
+		return mapValue(push, "tags") != nil
+	}
+	return false
+}
+
+func mapKeyNode(n *yaml.Node, key string) *yaml.Node {
+	if n == nil || n.Kind != yaml.MappingNode {
+		return nil
+	}
+	for i := 0; i+1 < len(n.Content); i += 2 {
+		if n.Content[i].Value == key {
+			return n.Content[i]
+		}
+	}
+	return nil
+}
+
+func mapValue(n *yaml.Node, key string) *yaml.Node {
+	if n == nil || n.Kind != yaml.MappingNode {
+		return nil
+	}
+	for i := 0; i+1 < len(n.Content); i += 2 {
+		if n.Content[i].Value == key {
+			return n.Content[i+1]
+		}
+	}
+	return nil
+}
+
+// Harden applies HardenWorkflow to every workflow file in scope. With --dry-run
+// it prints the diff and writes nothing.
+func (f *Flags) Harden() error {
+	for _, file := range f.GetGHA() {
+		if base := filepath.Base(file); base == "action.yml" || base == "action.yaml" {
+			continue // composite actions have no workflow-level settings to harden
+		}
+		if vendoredPath(file) {
+			continue // third-party workflows are not ours to edit
+		}
+		buffer, err := os.ReadFile(file)
+		if err != nil {
+			return &ghaFileError{file}
+		}
+		out, res, err := HardenWorkflow(buffer)
+		if err != nil {
+			log.Warn().Err(err).Str("file", file).Msg("skipping workflow that does not parse")
+			continue
+		}
+		for _, fix := range res.Fixes {
+			log.Info().Str("file", file).Msg(fix)
+		}
+		for _, rep := range res.Reports {
+			log.Warn().Str("file", file).Msg("needs a decision: " + rep)
+		}
+		if string(out) == string(buffer) {
+			continue
+		}
+		f.printDiff(file, string(buffer), string(out))
+		if !f.DryRun {
+			if err := safeWriteFile(file, out, 0644); err != nil {
+				return &writeGHAError{file}
+			}
+		}
+	}
+	return nil
+}
+
+// vendoredPath reports whether path is inside a dependency directory.
+func vendoredPath(path string) bool {
+	p := "/" + filepath.ToSlash(path) + "/"
+	for _, d := range []string{"/node_modules/", "/vendor/", "/.terraform/"} {
+		if strings.Contains(p, d) {
+			return true
+		}
+	}
+	return false
+}
+
+// pinDockerAction pins a `uses: docker://image:tag` step to the image's digest,
+// keeping the tag as a trailing comment. It returns the rewritten source and
+// whether anything changed. Quoted, already-pinned, suppressed and trusted-
+// registry refs are left alone.
+func (f *Flags) pinDockerAction(source, usesLine, rawValue string) (string, bool) {
+	if ok, _ := parseSuppression(usesLine); ok || rawValue == "" || rawValue[0] == '"' || rawValue[0] == '\'' {
+		return source, false
+	}
+	fields := strings.Fields(rawValue)
+	img := fields[0]
+	if !strings.HasPrefix(img, "docker://") || strings.Contains(img, "@") {
+		return source, false
+	}
+	image := strings.TrimPrefix(img, "docker://")
+	if f.IsTrustedRegistry(image) {
+		return source, false
+	}
+
+	ref := parseImageReference(image)
+	digest, err := imageDigestFunc(f, &ref)
+	if err != nil {
+		log.Warn().Err(err).Str("image", img).Msg("failed to get digest for docker:// ref, skipping")
+		return source, false
+	}
+
+	base := image
+	if i := strings.LastIndex(base, ":"); i > strings.LastIndex(base, "/") {
+		base = base[:i]
+	}
+	pinned := "docker://" + base + "@" + digest
+	if ref.Tag != "" {
+		pinned += " # " + ref.Tag
+	}
+
+	re := regexp.MustCompile(`(?m)(uses:\s*)` + regexp.QuoteMeta(img) + `(?:[ \t]+#[^\r\n]*)?([ \t]*\r?)$`)
+	out := re.ReplaceAllString(source, "${1}"+strings.ReplaceAll(pinned, "$", "$$")+"${2}")
+	return out, out != source
+}
