@@ -14,6 +14,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/hashicorp/hcl/v2"
+	"github.com/hashicorp/hcl/v2/hclwrite"
 	"github.com/rs/zerolog/log"
 	"golang.org/x/mod/modfile"
 	"golang.org/x/mod/module"
@@ -37,14 +39,17 @@ const (
 var allSources = []string{SourceGo, SourceGHA, SourcePreCommit, SourceTerraform, SourceNpm, SourcePypi, SourceCargo, SourceGem}
 
 type dep struct {
-	source    string
-	label     string
-	owner     string
-	repo      string
-	pinnedSHA string // the SHA *we* have pinned this dep to, if any
-	pinnedTag string // the "# tag" comment beside the pin, if any
-	version   string // the version a manifest requires (Go modules), if known
-	skip      string
+	source     string
+	label      string
+	owner      string
+	repo       string
+	pinnedSHA  string // the SHA *we* have pinned this dep to, if any
+	pinnedTag  string // the "# tag" comment beside the pin, if any
+	version    string // the version a manifest requires (Go modules, Terraform providers), if known
+	ref        string // the tag or SHA a Terraform module source pins, if any
+	refSHA     string // ref resolved to a commit, when it was a tag
+	tfProvider bool   // a Terraform provider: advisory check only, no repo audit
+	skip       string
 }
 
 type auditResult struct {
@@ -118,6 +123,16 @@ func (f *Flags) Audit() error {
 	for _, d := range deps {
 		if d.skip != "" {
 			results = append(results, auditResult{source: d.source, label: d.label, skipped: d.skip})
+			continue
+		}
+		if d.tfProvider {
+			// A provider's repo hygiene is not audited here, only whether the
+			// pinned version has a known advisory.
+			checks := []checkResult{checkKnownAdvisory(d)}
+			results = append(results, auditResult{
+				source: d.source, label: d.label, repo: d.owner + "/" + d.repo,
+				checks: checks, bucket: bucket(checks),
+			})
 			continue
 		}
 		key := d.owner + "/" + d.repo
@@ -582,21 +597,64 @@ func (f *Flags) collectTerraformDeps() []dep {
 		if err != nil {
 			continue
 		}
-		for _, m := range tfSourceRe.FindAllStringSubmatch(string(body), -1) {
-			src := m[1]
-			owner, repo, ok := githubOwnerRepo(src)
-			if !ok {
-				continue
+		hf, _ := hclwrite.ParseConfig(body, file, hcl.Pos{Line: 1, Column: 1})
+		if hf == nil {
+			continue
+		}
+		for _, block := range hf.Body().Blocks() {
+			switch block.Type() {
+			case "module":
+				src := GetStringValue(block, "source")
+				owner, repo, ok := githubOwnerRepo(src)
+				if !ok {
+					continue
+				}
+				key := owner + "/" + repo
+				if seen[key] {
+					continue
+				}
+				seen[key] = true
+				deps = append(deps, dep{source: SourceTerraform, label: src, owner: owner, repo: repo, ref: moduleSourceRef(src)})
+			case "terraform":
+				for _, inner := range block.Body().Blocks() {
+					if inner.Type() != "required_providers" {
+						continue
+					}
+					for name, attr := range inner.Body().Attributes() {
+						p, err := parseProviderBlock(name, attr)
+						if err != nil || p.Namespace == "" || p.Type == "" {
+							continue
+						}
+						// A constraint such as "~> 5.0" names no installed version.
+						cur := strings.TrimSpace(p.CurrentVersion)
+						if cur == "" || hasVersionConstraint(cur) {
+							continue
+						}
+						key := "provider " + p.Namespace + "/" + p.Type + "@" + cur
+						if seen[key] {
+							continue
+						}
+						seen[key] = true
+						deps = append(deps, dep{
+							source: SourceTerraform, label: key, owner: p.Namespace,
+							repo: "terraform-provider-" + p.Type, version: cur, tfProvider: true,
+						})
+					}
+				}
 			}
-			key := owner + "/" + repo
-			if seen[key] {
-				continue
-			}
-			seen[key] = true
-			deps = append(deps, dep{source: SourceTerraform, label: src, owner: owner, repo: repo})
 		}
 	}
 	return deps
+}
+
+// moduleSourceRef returns the ?ref= a git module source pins, or "".
+func moduleSourceRef(src string) string {
+	_, ref, ok := strings.Cut(src, "?ref=")
+	if !ok {
+		return ""
+	}
+	ref, _, _ = strings.Cut(ref, "&")
+	return ref
 }
 
 func githubOwnerRepo(s string) (string, string, bool) {

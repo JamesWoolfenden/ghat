@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -421,5 +423,151 @@ func TestGithubModuleLatestLiftsCooldownForAffectedVersion(t *testing.T) {
 	_, tag, err = f.GetGithubLatestHash("github.com/owner/repo.git")
 	if err != nil || tag != "v1.1.0" {
 		t.Fatalf("GetGithubLatestHash keeps the cooldown, got %q err=%v", tag, err)
+	}
+}
+
+func TestCollectTerraformDeps(t *testing.T) {
+	dir := t.TempDir()
+	tf := filepath.Join(dir, "main.tf")
+	src := `
+terraform {
+  required_providers {
+    aws    = { source = "hashicorp/aws", version = "5.1.0" }
+    random = { source = "hashicorp/random", version = "~> 3.0" }
+    null   = { source = "registry.terraform.io/hashicorp/null", version = "3.2.1" }
+  }
+}
+
+module "pinned" {
+  source = "git::https://github.com/org/pinned.git?ref=0123456789abcdef0123456789abcdef01234567"
+}
+
+module "tagged" {
+  source = "git::https://github.com/org/tagged.git//sub?ref=v1.2.3&depth=1"
+}
+
+module "floating" {
+  source = "github.com/org/floating"
+}
+
+module "registry" {
+  source  = "terraform-aws-modules/vpc/aws"
+  version = "5.0.0"
+}
+`
+	if err := os.WriteFile(tf, []byte(src), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	deps := (&Flags{Entries: []string{tf}}).collectTerraformDeps()
+
+	byLabel := map[string]dep{}
+	for _, d := range deps {
+		byLabel[d.label] = d
+	}
+	if d, ok := byLabel["provider hashicorp/aws@5.1.0"]; !ok || !d.tfProvider || d.repo != "terraform-provider-aws" || d.version != "5.1.0" {
+		t.Errorf("exact provider: %+v", d)
+	}
+	if _, ok := byLabel["provider hashicorp/null@3.2.1"]; !ok {
+		t.Errorf("registry-hosted provider missing: %v", deps)
+	}
+	for label := range byLabel {
+		if strings.Contains(label, "random") {
+			t.Errorf("a constraint names no installed version, must not be a dep: %s", label)
+		}
+	}
+	var pinned, tagged, floating dep
+	for _, d := range deps {
+		switch d.repo {
+		case "pinned":
+			pinned = d
+		case "tagged":
+			tagged = d
+		case "floating":
+			floating = d
+		}
+	}
+	if pinned.ref != "0123456789abcdef0123456789abcdef01234567" || tagged.ref != "v1.2.3" || floating.ref != "" {
+		t.Errorf("refs: pinned=%q tagged=%q floating=%q", pinned.ref, tagged.ref, floating.ref)
+	}
+	if len(deps) != 5 {
+		t.Errorf("want 2 providers + 3 GitHub modules (registry module skipped as before), got %d: %v", len(deps), deps)
+	}
+}
+
+func TestCheckKnownAdvisoryTerraformProvider(t *testing.T) {
+	hits := 0
+	fakeGitHub(t, func(w http.ResponseWriter, r *http.Request) {
+		hits++
+		var q struct {
+			Package struct{ Name, Ecosystem string }
+			Version string
+		}
+		_ = json.NewDecoder(r.Body).Decode(&q)
+		if q.Package.Ecosystem == "Go" && q.Package.Name == "github.com/hashicorp/terraform-provider-aws" && q.Version == "5.1.0" {
+			_, _ = w.Write([]byte(`{"vulns":[{"id":"GO-2026-0009"}]}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{}`))
+	})
+	d := dep{source: SourceTerraform, owner: "hashicorp", repo: "terraform-provider-aws", version: "5.1.0", tfProvider: true}
+
+	if c := checkKnownAdvisory(d); c.outcome != checkFail || c.detail != "GO-2026-0009" {
+		t.Fatalf("affected provider: %+v", c)
+	}
+	if got := bucket([]checkResult{checkKnownAdvisory(d)}); got != "RISK" {
+		t.Fatalf("bucket = %s, want RISK", got)
+	}
+	d.version = "5.2.0"
+	if c := checkKnownAdvisory(d); c.outcome != checkPass {
+		t.Fatalf("unaffected provider: %+v", c)
+	}
+	d.version = ""
+	if c := checkKnownAdvisory(d); c.outcome != checkSkip {
+		t.Fatalf("no version should skip: %+v", c)
+	}
+}
+
+func TestCheckKnownAdvisoryTerraformModule(t *testing.T) {
+	hits := 0
+	osvCommitServer(t, &hits)
+
+	d := dep{source: SourceTerraform, owner: "org", repo: "mod", ref: hookSHA}
+	if c := checkKnownAdvisory(d); c.outcome != checkFail || c.detail != "GHSA-hook-hook-hook" {
+		t.Fatalf("module pinned to an affected SHA: %+v", c)
+	}
+	d.ref = strings.Repeat("a", 40)
+	if c := checkKnownAdvisory(d); c.outcome != checkPass {
+		t.Fatalf("module pinned to an unaffected SHA: %+v", c)
+	}
+	hits = 0
+	for _, ref := range []string{"", "v1.2.3"} { // unresolved tag and floating source
+		d.ref = ref
+		if c := checkKnownAdvisory(d); c.outcome != checkSkip {
+			t.Fatalf("ref %q with no resolved SHA should skip: %+v", ref, c)
+		}
+	}
+	if hits != 0 {
+		t.Fatalf("OSV queried %d times with nothing to look up", hits)
+	}
+}
+
+func TestResolveModuleRef(t *testing.T) {
+	fakeGitHub(t, upstreamAPI)
+	d := dep{source: SourceTerraform, owner: "actions", repo: "checkout", ref: "v4.2.2"}
+
+	if got := resolveModuleRef(d, ""); got.refSHA != upstreamSHA {
+		t.Fatalf("tag must resolve to its commit, got %q", got.refSHA)
+	}
+	d.ref = hookSHA
+	if got := resolveModuleRef(d, ""); got.refSHA != "" {
+		t.Fatalf("a SHA needs no resolving, got %q", got.refSHA)
+	}
+	d.ref = "v9.9.9"
+	if got := resolveModuleRef(d, ""); got.refSHA != "" {
+		t.Fatalf("an unknown tag must leave refSHA empty, got %q", got.refSHA)
+	}
+	p := dep{source: SourceTerraform, tfProvider: true, ref: "v4.2.2"}
+	if got := resolveModuleRef(p, ""); got.refSHA != "" {
+		t.Fatalf("providers are not resolved, got %q", got.refSHA)
 	}
 }

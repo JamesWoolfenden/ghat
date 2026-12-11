@@ -183,6 +183,24 @@ func hookDays(repo, rev, token string, days *uint) *uint {
 	return &zero
 }
 
+// isFullSHA reports whether s is a full 40-character commit hash.
+func isFullSHA(s string) bool {
+	return len(s) == 40 && commitHashRe.MatchString(s)
+}
+
+// resolveModuleRef fills in the commit a Terraform module's tag points at, so
+// the advisory check can look it up. A SHA ref needs no resolving; a failed
+// lookup leaves refSHA empty and the check skips.
+func resolveModuleRef(d dep, token string) dep {
+	if d.source != SourceTerraform || d.tfProvider || d.ref == "" || isFullSHA(d.ref) {
+		return d
+	}
+	if sha, err := resolveTagSHA(d.owner+"/"+d.repo, d.ref, token); err == nil {
+		d.refSHA = sha
+	}
+	return d
+}
+
 // checkKnownAdvisory flags a dependency pinned to a version or commit that OSV
 // lists as affected by an advisory. GitHub Actions and Go modules are looked up
 // by version, pre-commit hooks by the commit ghat pinned them to.
@@ -202,13 +220,29 @@ func checkKnownAdvisory(d dep) checkResult {
 			return checkResult{"known-advisory", checkSkip, "no version to look up"}
 		}
 		ids, err = goModuleAdvisories(d.label, d.version)
+	case SourceTerraform:
+		if d.tfProvider {
+			if d.version == "" {
+				return checkResult{"known-advisory", checkSkip, "no version to look up"}
+			}
+			ids, err = goModuleAdvisories("github.com/"+d.owner+"/"+d.repo, d.version)
+			break
+		}
+		sha := d.refSHA
+		if isFullSHA(d.ref) {
+			sha = d.ref
+		}
+		if sha == "" {
+			return checkResult{"known-advisory", checkSkip, "no pinned ref to look up"}
+		}
+		ids, err = commitAdvisories(sha)
 	case SourcePreCommit:
 		if d.pinnedSHA == "" {
 			return checkResult{"known-advisory", checkSkip, "no pinned commit to look up"}
 		}
 		ids, err = commitAdvisories(d.pinnedSHA)
 	default:
-		return checkResult{"known-advisory", checkSkip, "not a GitHub Action, Go module or pre-commit hook"}
+		return checkResult{"known-advisory", checkSkip, "not a GitHub Action, Go module, Terraform dependency or pre-commit hook"}
 	}
 	if err != nil {
 		return checkResult{"known-advisory", checkSkip, "lookup failed"}
