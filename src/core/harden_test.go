@@ -242,3 +242,68 @@ func TestHardenKeepsReadAllForReusableWorkflowJob(t *testing.T) {
 		t.Fatalf("got:\n%s %+v", out, res)
 	}
 }
+
+const releaseHead = "on:\n  push:\n    tags: ['v*']\ncache-mode: none\njobs:\n  rel:\n    steps:\n"
+
+func TestHardenSetupGoCacheOffOnRelease(t *testing.T) {
+	in := releaseHead + "      - uses: actions/setup-go@abc # v5\n      - run: go build\n"
+	out, res := mustHarden(t, in)
+	want := "      - uses: actions/setup-go@abc # v5\n        with:\n          cache: false\n      - run: go build\n"
+	if !strings.Contains(out, want) {
+		t.Fatalf("got:\n%s", out)
+	}
+	if !strings.Contains(strings.Join(res.Fixes, "\n"), "setup-go") {
+		t.Fatalf("fixes = %v", res.Fixes)
+	}
+}
+
+func TestHardenSetupGoRewritesExplicitCache(t *testing.T) {
+	in := releaseHead + "      - uses: actions/setup-go@abc\n        with:\n          go-version: '1.22'\n          cache: true\n"
+	out, _ := mustHarden(t, in)
+	if !strings.Contains(out, "          go-version: '1.22'\n          cache: false\n") || strings.Contains(out, "cache: true") {
+		t.Fatalf("got:\n%s", out)
+	}
+	in = releaseHead + "      - uses: actions/setup-go@abc\n        with:\n          cache: false\n"
+	if out, res := mustHarden(t, in); out != in || len(res.Fixes) != 0 {
+		t.Fatalf("an explicit cache: false must be left alone:\n%s %v", out, res)
+	}
+}
+
+func TestHardenSetupNodeAddsPackageManagerCache(t *testing.T) {
+	in := releaseHead + "      - uses: actions/setup-node@abc\n        with:\n          node-version: 22\n          cache: npm\n"
+	out, res := mustHarden(t, in)
+	if !strings.Contains(out, "        with:\n          package-manager-cache: false\n          node-version: 22\n          cache: npm\n") {
+		t.Fatalf("got:\n%s", out)
+	}
+	if !strings.Contains(strings.Join(res.Reports, "\n"), "setup-node cache: npm") {
+		t.Fatalf("an explicit cache: must be reported, not removed: %v", res.Reports)
+	}
+}
+
+func TestHardenReportsPythonAndJavaCache(t *testing.T) {
+	in := releaseHead + "      - uses: actions/setup-python@abc\n        with:\n          cache: pip\n      - uses: actions/setup-java@abc\n        with:\n          cache: maven\n      - uses: actions/setup-python@abc\n"
+	out, res := mustHarden(t, in)
+	if out != in || len(res.Fixes) != 0 {
+		t.Fatalf("python and java caches are opt-in: report, never rewrite:\n%s %v", out, res.Fixes)
+	}
+	if len(res.Reports) != 2 {
+		t.Fatalf("reports = %v", res.Reports)
+	}
+}
+
+func TestHardenLeavesCachesAloneOutsideReleaseWorkflows(t *testing.T) {
+	in := "on: pull_request\njobs:\n  t:\n    steps:\n      - uses: actions/setup-go@abc\n      - uses: actions/setup-node@abc\n"
+	out, res := mustHarden(t, in)
+	if out != in || len(res.Fixes) != 0 {
+		t.Fatalf("caches help non-release workflows:\n%s %v", out, res.Fixes)
+	}
+}
+
+func TestHardenCacheFallbackIsIdempotent(t *testing.T) {
+	in := releaseHead + "      - uses: actions/setup-go@abc\n      - uses: actions/setup-node@abc\n        with:\n          node-version: 22\n"
+	once, _ := mustHarden(t, in)
+	twice, res := mustHarden(t, once)
+	if once != twice || len(res.Fixes) != 0 {
+		t.Fatalf("second run must change nothing:\n%s\n---\n%s", once, twice)
+	}
+}

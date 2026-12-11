@@ -109,6 +109,26 @@ func HardenWorkflow(content []byte) ([]byte, HardenResult, error) {
 		}
 	}
 
+	// Per-action cache switches on release workflows: a fallback for GHES and
+	// for linters that do not understand cache-mode yet.
+	if isReleaseWorkflow(top) {
+		if jobs := mapValue(top, "jobs"); jobs != nil && jobs.Kind == yaml.MappingNode {
+			for i := 0; i+1 < len(jobs.Content); i += 2 {
+				jobName := jobs.Content[i].Value
+				steps := mapValue(jobs.Content[i+1], "steps")
+				if steps == nil || steps.Kind != yaml.SequenceNode {
+					continue
+				}
+				for _, step := range steps.Content {
+					fixes, reports, more := releaseCacheFixes(step, jobName)
+					res.Fixes = append(res.Fixes, fixes...)
+					res.Reports = append(res.Reports, reports...)
+					ins = append(ins, more...)
+				}
+			}
+		}
+	}
+
 	// permissions: read-all -> contents: read, when no job needs more.
 	if p := mapValue(top, "permissions"); p != nil && p.Kind == yaml.ScalarNode && p.Value == "read-all" && p.Tag == "!!str" && p.Style == 0 {
 		if why := needsMoreThanContentsRead(top); why != "" {
@@ -249,6 +269,77 @@ func scalarMatches(n *yaml.Node, re *regexp.Regexp) bool {
 		}
 	}
 	return false
+}
+
+// releaseCacheFixes turns off the dependency cache of a setup-* action in a
+// release workflow, so a poisoned cache cannot reach the published artifact.
+//   - setup-go: cache defaults to on, so set cache: false.
+//   - setup-node: set package-manager-cache: false (newer versions cache
+//     automatically); an explicit cache: is reported, not removed.
+//   - setup-python, setup-java: cache is opt-in, so an explicit cache: is
+//     reported rather than rewritten to a value those actions do not accept.
+func releaseCacheFixes(step *yaml.Node, jobName string) (fixes, reports []string, ins []insertion) {
+	uses := mapValue(step, "uses")
+	if uses == nil {
+		return
+	}
+	action := strings.ToLower(uses.Value)
+	with := mapValue(step, "with")
+	switch {
+	case strings.HasPrefix(action, "actions/setup-go@"):
+		if c := mapValue(with, "cache"); c != nil {
+			if c.Kind != yaml.ScalarNode || c.Value == "false" {
+				return
+			}
+			key := mapKeyNode(with, "cache")
+			ins = append(ins, insertion{after: key.Line, replace: true, text: []string{strings.Repeat(" ", key.Column-1) + "cache: false"}})
+			fixes = append(fixes, fmt.Sprintf("job %q: set cache: false on setup-go (line %d)", jobName, key.Line))
+			return
+		}
+		if add, ok := withKeyInsertion(step, with, "cache: false"); ok {
+			ins = append(ins, add)
+			fixes = append(fixes, fmt.Sprintf("job %q: set cache: false on setup-go (line %d)", jobName, uses.Line))
+		} else {
+			reports = append(reports, fmt.Sprintf("job %q: cannot add cache: false to the flow-style with: on line %d", jobName, uses.Line))
+		}
+	case strings.HasPrefix(action, "actions/setup-node@"):
+		if mapValue(with, "package-manager-cache") == nil {
+			if add, ok := withKeyInsertion(step, with, "package-manager-cache: false"); ok {
+				ins = append(ins, add)
+				fixes = append(fixes, fmt.Sprintf("job %q: set package-manager-cache: false on setup-node (line %d)", jobName, uses.Line))
+			} else {
+				reports = append(reports, fmt.Sprintf("job %q: cannot add package-manager-cache to the flow-style with: on line %d", jobName, uses.Line))
+			}
+		}
+		if c := mapValue(with, "cache"); c != nil {
+			reports = append(reports, fmt.Sprintf("job %q: setup-node cache: %s on a release workflow (line %d): consider removing it", jobName, c.Value, c.Line))
+		}
+	case strings.HasPrefix(action, "actions/setup-python@"), strings.HasPrefix(action, "actions/setup-java@"):
+		if c := mapValue(with, "cache"); c != nil {
+			reports = append(reports, fmt.Sprintf("job %q: %s cache: %s on a release workflow (line %d): consider removing it", jobName, strings.SplitN(action, "@", 2)[0], c.Value, c.Line))
+		}
+	}
+	return
+}
+
+// withKeyInsertion adds `entry` (a "key: value" line) to a step's with: block,
+// creating the block when the step has none. It reports false for a flow-style
+// with: it cannot edit line by line.
+func withKeyInsertion(step, with *yaml.Node, entry string) (insertion, bool) {
+	uses := mapKeyNode(step, "uses")
+	switch {
+	case with == nil:
+		col := uses.Column
+		return insertion{after: mapValue(step, "uses").Line, text: []string{
+			strings.Repeat(" ", col-1) + "with:",
+			strings.Repeat(" ", col-1+2) + entry,
+		}}, true
+	case with.Kind == yaml.MappingNode && len(with.Content) > 0:
+		return insertion{after: mapKeyNode(step, "with").Line, text: []string{
+			strings.Repeat(" ", with.Content[0].Column-1) + entry,
+		}}, true
+	}
+	return insertion{}, false
 }
 
 func isCheckout(uses string) bool {
