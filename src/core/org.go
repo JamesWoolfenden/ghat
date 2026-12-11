@@ -33,7 +33,13 @@ type OrgFlags struct {
 	Stable          uint // --stable cooldown in days applied to every update (0 = none)
 	PinOnly         bool // pin what is written without moving to a newer version
 	AcceptMovedTags bool // write the new pin when a pinned tag has moved
-	Parallelism     int  // number of repos to process concurrently (0/1 = sequential)
+	// Check runs ghat check on each clone instead of sweeping: report only,
+	// nothing is committed, pushed or opened.
+	Check   bool
+	Offline bool // with Check: static checks only
+
+	verifier    *Verifier // shared across repos so common actions are looked up once
+	Parallelism int       // number of repos to process concurrently (0/1 = sequential)
 }
 
 type RepoResult struct {
@@ -45,6 +51,8 @@ type RepoResult struct {
 	// MovedTags are pinned tags that now resolve elsewhere; their old pins
 	// were kept.
 	MovedTags []string `json:"moved_tags,omitempty"`
+	// Findings are set in --check mode, with paths relative to the repo root.
+	Findings []PinFinding `json:"findings,omitempty"`
 }
 
 // MarshalJSON writes Error as its message.
@@ -110,6 +118,9 @@ func (o *OrgFlags) RunBulk() ([]RepoResult, error) {
 	}
 
 	log.Info().Int("total", len(repos)).Msg("processing repos")
+	if o.Check {
+		o.verifier = NewVerifier(VerifyOptions{GitHubToken: o.githubToken(), Online: !o.Offline, Stable: o.Stable})
+	}
 
 	results := make([]RepoResult, len(repos))
 	if o.Parallelism <= 1 {
@@ -152,7 +163,54 @@ func (o *OrgFlags) RunBulk() ([]RepoResult, error) {
 	return results, nil
 }
 
+// githubToken is the token for api.github.com lookups: the separate GitHub
+// token, or the host token when the host is GitHub.
+func (o *OrgFlags) githubToken() string {
+	if o.GitHubToken == "" && !strings.EqualFold(o.Provider, "gitlab") {
+		return o.Token
+	}
+	return o.GitHubToken
+}
+
+// checkRepo clones repo and runs the pin checks over it. It never writes to
+// the repository.
+func (o *OrgFlags) checkRepo(repo hostRepo) RepoResult {
+	result := RepoResult{Repo: repo.Name}
+	dir, err := os.MkdirTemp("", "ghat-check-*")
+	if err != nil {
+		result.Status, result.Error = "error", fmt.Errorf("mktemp: %w", err)
+		return result
+	}
+	defer func() { _ = os.RemoveAll(dir) }()
+
+	if out, err := exec.Command("git", "clone", "--depth=1", "--quiet", repo.CloneURL, dir).CombinedOutput(); err != nil {
+		result.Status, result.Error = "error", fmt.Errorf("clone: %w: %s", err, strings.TrimSpace(string(out)))
+		return result
+	}
+
+	f := &Flags{Directory: dir, TrustedRegistries: LoadConfig(dir).TrustedRegistries}
+	findings, err := f.checkPinsWith(o.verifier)
+	if err != nil {
+		result.Status, result.Error = "error", fmt.Errorf("check: %w", err)
+		return result
+	}
+	for i := range findings {
+		if rel, err := filepath.Rel(dir, findings[i].File); err == nil && !strings.HasPrefix(rel, "..") {
+			findings[i].File = filepath.ToSlash(rel)
+		}
+	}
+	result.Findings = findings
+	result.Status = "clean"
+	if len(findings) > 0 {
+		result.Status = "findings"
+	}
+	return result
+}
+
 func (o *OrgFlags) processRepo(host hostProvider, repo hostRepo) RepoResult {
+	if o.Check {
+		return o.checkRepo(repo)
+	}
 	result := RepoResult{Repo: repo.Name}
 
 	// If a PR/MR is already open, still re-run and force-push so the branch

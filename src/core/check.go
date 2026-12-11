@@ -52,14 +52,21 @@ func (f *Flags) CheckPins(opts VerifyOptions) ([]PinFinding, error) {
 	if opts.GitHubToken == "" {
 		opts.GitHubToken = f.GitHubToken
 	}
-	if len(opts.TrustedRegistries) == 0 {
-		opts.TrustedRegistries = f.TrustedRegistries
-	}
+	return f.checkPinsWith(NewVerifier(opts))
+}
 
-	v := NewVerifier(opts)
+// checkPinsWith is CheckPins using an existing Verifier, so lookups are shared
+// across calls (org --check runs it once per repository).
+func (f *Flags) checkPinsWith(v *Verifier) ([]PinFinding, error) {
+	if len(f.Entries) == 0 {
+		if err := f.collectEntries(); err != nil {
+			return nil, err
+		}
+	}
+	v = v.withTrusted(f.TrustedRegistries)
 	var out []PinFinding
 	for _, entry := range f.Entries {
-		if f.File == "" && isVendored(entry) {
+		if f.File == "" && isVendored(relTo(f.Directory, entry)) {
 			continue
 		}
 		content, err := os.ReadFile(entry)
@@ -78,6 +85,19 @@ func (f *Flags) CheckPins(opts VerifyOptions) ([]PinFinding, error) {
 // vendoredDirs hold third-party copies that never run as this repository's
 // pipeline, so their pins are not this repository's to check.
 var vendoredDirs = []string{"node_modules", "vendor", ".venv", "venv", "site-packages"}
+
+// relTo returns p relative to root when it is inside it, else p.
+func relTo(root, p string) string {
+	ar, err1 := filepath.Abs(root)
+	ap, err2 := filepath.Abs(p)
+	if err1 != nil || err2 != nil {
+		return p
+	}
+	if rel, err := filepath.Rel(ar, ap); err == nil && !strings.HasPrefix(rel, "..") {
+		return rel
+	}
+	return p
+}
 
 func isVendored(p string) bool {
 	for _, part := range strings.Split(filepath.ToSlash(p), "/") {

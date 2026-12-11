@@ -117,3 +117,22 @@ func TestCheckPins_SkipsVendoredAndRelativises(t *testing.T) {
 		t.Errorf("want one relative unpinned finding outside node_modules, got %+v", fs)
 	}
 }
+
+func TestCheckPins_VendorAboveRootIsNotSkipped(t *testing.T) {
+	noNetwork(t)
+	root := filepath.Join(t.TempDir(), "vendor", "repo")
+	wf := filepath.Join(root, ".github", "workflows", "ci.yml")
+	if err := os.MkdirAll(filepath.Dir(wf), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(wf, []byte("jobs:\n  b:\n    steps:\n      - uses: actions/checkout@v4\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	fs, err := (&Flags{Directory: root}).CheckPins(VerifyOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(fs) != 1 {
+		t.Errorf("a checkout under a directory named vendor was skipped: %+v", fs)
+	}
+}

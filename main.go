@@ -1079,10 +1079,23 @@ var checkCmd = &cli.Command{
 var orgCmd = &cli.Command{
 	Name:      "org",
 	Usage:     "run ghat all across every non-fork repo for a GitHub/GitLab user, org or group",
-	UsageText: "ghat org [--provider github|gitlab] [--owner name] [--limit 10] [--dry-run] [--pr]",
+	UsageText: "ghat org [--provider github|gitlab] [--owner name] [--limit 10] [--dry-run] [--pr] | [--check [--offline] [--fail-on error]]",
 	Flags: []cli.Flag{
 		pinOnlyFlag(),
 		acceptMovedTagsFlag(),
+		&cli.BoolFlag{
+			Name:  "check",
+			Usage: "run ghat check on every repo instead of pinning: report only, nothing is pushed or opened",
+		},
+		&cli.BoolFlag{
+			Name:  "offline",
+			Usage: "with --check: static checks only, no lookups",
+		},
+		&cli.StringFlag{
+			Name:  "fail-on",
+			Usage: "with --check: lowest severity that fails the run (error, warning or note)",
+			Value: core.SeverityError,
+		},
 		&cli.StringFlag{
 			Name:  "provider",
 			Usage: "code host: github or gitlab",
@@ -1178,6 +1191,17 @@ var orgCmd = &cli.Command{
 			PinOnly:     c.Bool("pin-only"),
 
 			AcceptMovedTags: c.Bool("accept-moved-tags"),
+			Check:           c.Bool("check"),
+			Offline:         c.Bool("offline"),
+		}
+		failOn := c.String("fail-on")
+		if flags.Check {
+			if core.SeverityRank(failOn) == 0 {
+				return cli.Exit(fmt.Sprintf("--fail-on must be error, warning or note, not %q", failOn), 2)
+			}
+			if flags.OpenPR || flags.AutoMerge {
+				return cli.Exit("--check reports only; it cannot be combined with --pr or --auto-merge", 2)
+			}
 		}
 		if flags.Token == "" {
 			if strings.EqualFold(flags.Provider, "gitlab") {
@@ -1191,6 +1215,9 @@ var orgCmd = &cli.Command{
 		results, err := flags.RunBulk()
 		if err != nil {
 			return err
+		}
+		if flags.Check {
+			return reportOrgCheck(results, failOn)
 		}
 		if jsonReport != nil {
 			jsonReport.Repos = results
@@ -1241,6 +1268,51 @@ var orgCmd = &cli.Command{
 		}
 		return nil
 	},
+}
+
+// reportOrgCheck prints (or adds to the --json report) the org --check
+// results and fails when any repo has a finding at or above failOn, or any
+// repo could not be checked.
+func reportOrgCheck(results []core.RepoResult, failOn string) error {
+	var clean, withFindings, failed int
+	failing := false
+	for _, r := range results {
+		switch r.Status {
+		case "clean":
+			clean++
+		case "findings":
+			withFindings++
+		case "error":
+			failed++
+		}
+		if core.FailsAt(r.Findings, failOn) {
+			failing = true
+		}
+	}
+
+	if jsonReport != nil {
+		jsonReport.Repos = results
+	} else {
+		for _, r := range results {
+			switch r.Status {
+			case "error":
+				fmt.Printf("== %s: ERROR %v\n\n", r.Repo, r.Error)
+			case "findings":
+				fmt.Printf("== %s\n", r.Repo)
+				_ = core.WriteFindingsTable(os.Stdout, r.Findings)
+				fmt.Println()
+			}
+		}
+		fmt.Printf("%d repo(s) clean, %d with findings, %d could not be checked\n", clean, withFindings, failed)
+	}
+
+	switch {
+	case failing:
+		return cli.Exit(fmt.Sprintf("findings at or above %s in %d repo(s)", failOn, withFindings), 1)
+	case failed > 0:
+		return cli.Exit(fmt.Sprintf("%d repo(s) could not be checked", failed), 2)
+	}
+	return nil
 }
 
 // githubToken returns the first non-empty value of GITHUB_TOKEN or GITHUB_API.

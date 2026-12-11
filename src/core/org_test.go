@@ -2,7 +2,9 @@ package core
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -96,5 +98,38 @@ func TestScanGaps_Clean(t *testing.T) {
 	gaps := scanGaps(dir)
 	if len(gaps) != 0 {
 		t.Errorf("expected no gaps, got %v", gaps)
+	}
+}
+
+func TestCheckRepo_ReportsWithoutWriting(t *testing.T) {
+	noNetwork(t)
+	src := t.TempDir()
+	wf := filepath.Join(src, ".github", "workflows", "ci.yml")
+	if err := os.MkdirAll(filepath.Dir(wf), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(wf, []byte("jobs:\n  b:\n    steps:\n      - uses: actions/checkout@v4\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{
+		{"init", "-q", "-b", "main"},
+		{"add", "."},
+		{"-c", "user.email=t@example.com", "-c", "user.name=t", "commit", "-q", "-m", "init"},
+	} {
+		if out, err := exec.Command("git", append([]string{"-C", src}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v %s", args, err, out)
+		}
+	}
+
+	o := &OrgFlags{Check: true, Offline: true}
+	o.verifier = NewVerifier(VerifyOptions{})
+	res := o.checkRepo(hostRepo{Name: "local/repo", CloneURL: src})
+
+	if res.Status != "findings" || len(res.Findings) != 1 || res.Findings[0].File != ".github/workflows/ci.yml" {
+		t.Fatalf("result = %+v", res)
+	}
+	out, _ := exec.Command("git", "-C", src, "branch", "--format=%(refname:short)").Output()
+	if strings.TrimSpace(string(out)) != "main" {
+		t.Errorf("check created branches in the source repo: %q", out)
 	}
 }
