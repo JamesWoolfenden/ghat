@@ -269,7 +269,7 @@ func (f *Flags) Harden() error {
 
 // vendoredPath reports whether path is inside a dependency directory.
 func vendoredPath(path string) bool {
-	p := "/" + filepath.ToSlash(path) + "/"
+	p := "/" + strings.ReplaceAll(filepath.ToSlash(path), `\`, "/") + "/"
 	for _, d := range []string{"/node_modules/", "/vendor/", "/.terraform/"} {
 		if strings.Contains(p, d) {
 			return true
