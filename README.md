@@ -240,6 +240,7 @@ jobs:
       - uses: JamesWoolfenden/ghat@v0  # ghat will rewrite this to a SHA
         with:
           directory: .
+          stable: 7  # only releases at least 7 days old
       - uses: peter-evans/create-pull-request@v8
         with:
           commit-message: "chore: pin dependencies to immutable refs"
@@ -257,7 +258,7 @@ Or fail a PR that introduces unpinned refs:
     dryrun: true
 ```
 
-Inputs: `verb` (default `sweep`), `directory` (default `.`), `file`, `dryrun`, `github_token` (default `${{ github.token }}`).
+Inputs: `verb` (default `sweep`), `directory` (default `.`), `file`, `exclude`, `stable` (release cooldown in days, as `--stable`; ignored by `audit` and `harden`), `dryrun`, `github_token` (default `${{ github.token }}`).
 
 ## Usage
 

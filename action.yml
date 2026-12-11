@@ -23,6 +23,10 @@ inputs:
     description: Regex; scanned paths that match are skipped (e.g. /example/)
     required: false
     default: ""
+  stable:
+    description: Only accept releases at least this many days old (ghat --stable N), for the pinning verbs; a known advisory on the current pin lifts the cooldown. Empty means no cooldown
+    required: false
+    default: ""
   dryrun:
     description: Show changes without writing files
     required: false

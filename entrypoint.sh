@@ -18,6 +18,17 @@ if [[ "$VERB" != "audit" ]]; then
   fi
 fi
 
+if [[ -n "$INPUT_STABLE" ]]; then
+  if [[ ! "$INPUT_STABLE" =~ ^[0-9]+$ ]]; then
+    echo "stable must be a whole number of days, got: $INPUT_STABLE" >&2
+    exit 1
+  fi
+  case "$VERB" in
+    audit | harden) echo "stable does not apply to $VERB; ignoring it" >&2 ;;
+    *) args+=(--stable "$INPUT_STABLE") ;;
+  esac
+fi
+
 if [[ -n "$INPUT_EXCLUDE" ]]; then
   args+=(--exclude "$INPUT_EXCLUDE")
 fi
