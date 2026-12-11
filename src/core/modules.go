@@ -20,8 +20,9 @@ import (
 var commitHashRe = regexp.MustCompile(`^(?:[0-9a-f]{7}|[0-9a-f]{40})$`)
 
 func (f *Flags) UpdateModule(file string) error {
-	var version string
-	var newValue string
+	// Each rewritten source and the version it was pinned from, so every module
+	// gets its own "#version" comment, not just the last one in the file.
+	versions := map[string]string{}
 
 	src, err := os.ReadFile(file)
 	if err != nil {
@@ -38,7 +39,7 @@ func (f *Flags) UpdateModule(file string) error {
 
 	for _, block := range root.Blocks() {
 		if block.Type() == "module" {
-			version = GetVersion(block)
+			current := GetVersion(block)
 
 			source := GetStringValue(block, "source")
 
@@ -47,12 +48,17 @@ func (f *Flags) UpdateModule(file string) error {
 			if err != nil {
 				log.Info().Msgf("source type failure %s", source)
 			} else {
-				newValue, version, err = f.UpdateSource(source, myType, version)
+				// Local variables: a failed update must not blank what an earlier
+				// module in the file already recorded.
+				newValue, version, err := f.UpdateSource(source, myType, current)
 				if err != nil {
 					log.Warn().Err(err).Str("source", source).Msg("failed to update module source, leaving unchanged")
 				} else {
 					block.Body().RemoveAttribute("version")
 					block.Body().SetAttributeValue("source", cty.StringVal(newValue))
+					if version != "" {
+						versions[newValue] = version
+					}
 				}
 			}
 		}
@@ -66,16 +72,23 @@ func (f *Flags) UpdateModule(file string) error {
 	// FIX: Use inFile instead of outFile
 	temp := string(inFile.Bytes())
 
-	if version != "" {
-		find := "\"" + newValue + "\""
-		replacement := "  source = " + find + " #" + version
-
+	if len(versions) > 0 {
 		lines := strings.Split(temp, "\n")
 
 		for i, line := range lines {
-			if strings.Contains(line, find) {
-				lines[i] = replacement
-				break
+			// Only a source attribute line: a quoted string elsewhere (another
+			// attribute, a comment) must not be rewritten into one.
+			if !strings.HasPrefix(strings.TrimSpace(line), "source") {
+				continue
+			}
+
+			for newValue, version := range versions {
+				find := "\"" + newValue + "\""
+				if strings.Contains(line, find) {
+					lines[i] = "  source = " + find + " #" + version
+
+					break
+				}
 			}
 		}
 

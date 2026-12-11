@@ -16,7 +16,7 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: JamesWoolfenden/ghat@abbda44bb31c514659c312a1fabc0999efe5bd63 # v0.1.59
+      - uses: JamesWoolfenden/ghat@e1636c53658744cdb5412a3a978712be91a2d7ad # v0.1.60
         with:
           directory: .
           # example/lsp holds deliberately bad demo workflows; leave them as-is.
