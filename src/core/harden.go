@@ -29,8 +29,9 @@ var (
 )
 
 type insertion struct {
-	after int // 1-based line to insert after (0 = before line 1)
-	text  []string
+	after   int // 1-based line to insert after (0 = before line 1)
+	text    []string
+	replace bool // replace line `after` with text instead of inserting after it
 }
 
 // HardenWorkflow applies the mechanical, low-risk workflow hardening fixes and
@@ -81,13 +82,13 @@ func HardenWorkflow(content []byte) ([]byte, HardenResult, error) {
 				col := useKey.Column
 				switch {
 				case with == nil:
-					ins = append(ins, insertion{uses.Line, []string{
+					ins = append(ins, insertion{after: uses.Line, text: []string{
 						strings.Repeat(" ", col-1) + "with:",
 						strings.Repeat(" ", col-1+2) + "persist-credentials: false",
 					}})
 				case with.Kind == yaml.MappingNode && len(with.Content) > 0:
 					first := with.Content[0]
-					ins = append(ins, insertion{mapKeyNode(step, "with").Line, []string{
+					ins = append(ins, insertion{after: mapKeyNode(step, "with").Line, text: []string{
 						strings.Repeat(" ", first.Column-1) + "persist-credentials: false",
 					}})
 				default:
@@ -103,8 +104,18 @@ func HardenWorkflow(content []byte) ([]byte, HardenResult, error) {
 	cm := mapValue(top, "cache-mode")
 	if isReleaseWorkflow(top) && cm == nil {
 		if jobsKey := mapKeyNode(top, "jobs"); jobsKey != nil {
-			ins = append(ins, insertion{jobsKey.Line - 1, []string{"cache-mode: none", ""}})
+			ins = append(ins, insertion{after: jobsKey.Line - 1, text: []string{"cache-mode: none", ""}})
 			res.Fixes = append(res.Fixes, "set top-level cache-mode: none (release workflow)")
+		}
+	}
+
+	// permissions: read-all -> contents: read, when no job needs more.
+	if p := mapValue(top, "permissions"); p != nil && p.Kind == yaml.ScalarNode && p.Value == "read-all" && p.Tag == "!!str" && p.Style == 0 {
+		if why := needsMoreThanContentsRead(top); why != "" {
+			res.Reports = append(res.Reports, fmt.Sprintf("permissions: read-all (line %d) not narrowed, consider contents: read plus the scopes each job needs: %s", p.Line, why))
+		} else if rep, ok := narrowReadAll(content, p.Line, eol); ok {
+			ins = append(ins, insertion{after: p.Line, text: rep, replace: true})
+			res.Fixes = append(res.Fixes, fmt.Sprintf("narrowed permissions: read-all to contents: read (line %d)", p.Line))
 		}
 	}
 
@@ -117,12 +128,6 @@ func HardenWorkflow(content []byte) ([]byte, HardenResult, error) {
 			res.Reports = append(res.Reports, fmt.Sprintf("cache-mode: %s on a %s workflow lets untrusted runs poison the cache", cm.Value, t))
 		}
 	}
-	if p := mapValue(top, "permissions"); p != nil && p.Kind == yaml.ScalarNode && p.Value == "read-all" {
-		if _, ok := triggers["pull_request"]; ok {
-			res.Reports = append(res.Reports, fmt.Sprintf("permissions: read-all on a pull_request workflow (line %d): consider contents: read", p.Line))
-		}
-	}
-
 	return applyInsertions(content, ins, eol), res, nil
 }
 
@@ -141,6 +146,12 @@ func applyInsertions(content []byte, ins []insertion, eol string) []byte {
 		if at > len(lines) {
 			at = len(lines)
 		}
+		if in.replace {
+			if at > 0 {
+				lines[at-1] = strings.Join(add, "")
+			}
+			continue
+		}
 		// A final line with no newline needs one before anything follows it.
 		if at > 0 && !strings.HasSuffix(lines[at-1], "\n") {
 			lines[at-1] += eol
@@ -148,6 +159,96 @@ func applyInsertions(content []byte, ins []insertion, eol string) []byte {
 		lines = append(lines[:at], append(add, lines[at:]...)...)
 	}
 	return []byte(strings.Join(lines, ""))
+}
+
+var (
+	readAllLineRe = regexp.MustCompile(`^(\s*)permissions:[ \t]*read-all([ \t]*#[^\r\n]*)?\r?\n?$`)
+	// tokenUseRe finds steps that call the API with the workflow token, which
+	// may need read scopes beyond contents.
+	tokenUseRe = regexp.MustCompile(`(?i)github[._]token|\bgh\s|\bgh$|api\.github\.com|\bcurl\b[^\n]*github`)
+	// contentsOnlyActions use at most the repository contents (or the runner's
+	// own artifact/cache credentials), never other GITHUB_TOKEN scopes.
+	contentsOnlyActions = []string{
+		"actions/checkout@", "actions/setup-go@", "actions/setup-node@", "actions/setup-python@",
+		"actions/setup-java@", "actions/setup-dotnet@", "actions/cache@",
+		"actions/upload-artifact@", "actions/download-artifact@",
+	}
+)
+
+// narrowReadAll rewrites the single `permissions: read-all` line (1-based line
+// number) to a contents: read block, keeping indentation and any comment.
+func narrowReadAll(content []byte, line int, eol string) ([]string, bool) {
+	lines := strings.SplitAfter(string(content), "\n")
+	if line < 1 || line > len(lines) {
+		return nil, false
+	}
+	m := readAllLineRe.FindStringSubmatch(lines[line-1])
+	if m == nil {
+		return nil, false
+	}
+	return []string{m[1] + "permissions:" + m[2], m[1] + "  contents: read"}, true
+}
+
+// needsMoreThanContentsRead explains why a workflow cannot be narrowed to
+// contents: read, or returns "" when every job without its own permissions:
+// block only uses actions known to need contents access.
+func needsMoreThanContentsRead(top *yaml.Node) string {
+	jobs := mapValue(top, "jobs")
+	if jobs == nil || jobs.Kind != yaml.MappingNode {
+		return "no jobs found"
+	}
+	inherited := 0
+	for i := 0; i+1 < len(jobs.Content); i += 2 {
+		name, job := jobs.Content[i].Value, jobs.Content[i+1]
+		if mapValue(job, "permissions") != nil {
+			continue // the job sets its own scopes; read-all does not apply
+		}
+		inherited++
+		if mapValue(job, "uses") != nil {
+			return fmt.Sprintf("job %q calls a reusable workflow", name)
+		}
+		steps := mapValue(job, "steps")
+		if steps == nil || steps.Kind != yaml.SequenceNode {
+			return fmt.Sprintf("job %q has no steps to inspect", name)
+		}
+		for _, step := range steps.Content {
+			if u := mapValue(step, "uses"); u != nil {
+				known := false
+				for _, a := range contentsOnlyActions {
+					if strings.HasPrefix(strings.ToLower(u.Value), a) {
+						known = true
+						break
+					}
+				}
+				if !known {
+					return fmt.Sprintf("job %q uses %s, whose token needs are unknown", name, u.Value)
+				}
+			}
+			if scalarMatches(step, tokenUseRe) {
+				return fmt.Sprintf("job %q uses the workflow token or the gh CLI", name)
+			}
+		}
+	}
+	if inherited == 0 {
+		return "every job already sets its own permissions"
+	}
+	return ""
+}
+
+// scalarMatches reports whether any scalar under n matches re.
+func scalarMatches(n *yaml.Node, re *regexp.Regexp) bool {
+	if n == nil {
+		return false
+	}
+	if n.Kind == yaml.ScalarNode {
+		return re.MatchString(n.Value)
+	}
+	for _, c := range n.Content {
+		if scalarMatches(c, re) {
+			return true
+		}
+	}
+	return false
 }
 
 func isCheckout(uses string) bool {

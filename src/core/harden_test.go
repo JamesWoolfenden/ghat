@@ -83,12 +83,12 @@ func TestHardenCacheModeOnReleaseWorkflows(t *testing.T) {
 }
 
 func TestHardenReportsRiskyCacheModeAndReadAll(t *testing.T) {
-	in := "on: pull_request_target\ncache-mode: write\npermissions: read-all\njobs:\n  b:\n    steps:\n      - run: x\n"
+	in := "on: pull_request_target\ncache-mode: write\npermissions: read-all\njobs:\n  b:\n    steps:\n      - run: gh pr list\n"
 	out, res := mustHarden(t, in)
-	if out != in || len(res.Reports) != 1 {
+	if out != in || len(res.Reports) != 2 {
 		t.Fatalf("out changed or wrong reports: %v", res.Reports)
 	}
-	in = "on: pull_request\npermissions: read-all\njobs:\n  b:\n    steps:\n      - run: x\n"
+	in = "on: pull_request\npermissions: read-all\njobs:\n  b:\n    steps:\n      - run: gh pr list\n"
 	if _, res = mustHarden(t, in); len(res.Reports) != 1 || !strings.Contains(res.Reports[0], "contents: read") {
 		t.Fatalf("reports = %v", res.Reports)
 	}
@@ -198,5 +198,47 @@ func TestPinDockerActionLeavesPinnedAndSuppressed(t *testing.T) {
 		if out, changed := f.pinDockerAction(l, l, parts[1]); changed || out != l {
 			t.Errorf("should be untouched: %s -> %s", l, out)
 		}
+	}
+}
+
+func TestHardenNarrowsReadAllWhenContentsOnly(t *testing.T) {
+	in := "on: push\npermissions: read-all # broad\njobs:\n  b:\n    steps:\n      - uses: actions/checkout@abc\n        with:\n          persist-credentials: false\n      - uses: actions/setup-go@abc\n      - run: go test ./...\n"
+	out, res := mustHarden(t, in)
+	if !strings.Contains(out, "permissions: # broad\n  contents: read\njobs:") {
+		t.Fatalf("got:\n%s", out)
+	}
+	if len(res.Fixes) != 1 || len(res.Reports) != 0 {
+		t.Fatalf("res = %+v", res)
+	}
+}
+
+func TestHardenNarrowsReadAllBeforeJobsWithCacheMode(t *testing.T) {
+	in := "on:\n  push:\n    tags: ['v*']\npermissions: read-all\njobs:\n  b:\n    steps:\n      - run: echo hi\n"
+	out, _ := mustHarden(t, in)
+	if !strings.Contains(out, "permissions:\n  contents: read\ncache-mode: none\n") {
+		t.Fatalf("got:\n%s", out)
+	}
+}
+
+func TestHardenKeepsReadAllWhenTokenOrUnknownAction(t *testing.T) {
+	for name, steps := range map[string]string{
+		"gh cli":     "      - run: gh pr list\n",
+		"token":      "      - run: echo\n        env:\n          T: ${{ secrets.GITHUB_TOKEN }}\n",
+		"3rd party":  "      - uses: some/action@abc\n",
+		"github.api": "      - run: curl https://api.github.com/repos/x/y\n",
+	} {
+		in := "on: push\npermissions: read-all\njobs:\n  b:\n    steps:\n" + steps
+		out, res := mustHarden(t, in)
+		if out != in || len(res.Fixes) != 0 || len(res.Reports) != 1 {
+			t.Errorf("%s: must report and not rewrite:\n%s %+v", name, out, res)
+		}
+	}
+}
+
+func TestHardenKeepsReadAllForReusableWorkflowJob(t *testing.T) {
+	in := "on: push\npermissions: read-all\njobs:\n  b:\n    uses: org/repo/.github/workflows/x.yml@abc\n"
+	out, res := mustHarden(t, in)
+	if out != in || len(res.Reports) != 1 {
+		t.Fatalf("got:\n%s %+v", out, res)
 	}
 }
