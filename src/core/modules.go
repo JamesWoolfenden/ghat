@@ -8,8 +8,6 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/go-git/go-git/v5"
-	"github.com/go-git/go-git/v5/storage/memory"
 	"github.com/hashicorp/hcl/v2"
 	"github.com/hashicorp/hcl/v2/hclwrite"
 	"github.com/rs/zerolog/log"
@@ -258,19 +256,13 @@ func (f *Flags) UpdateSource(module string, moduleType string, version string) (
 
 			if f.Update {
 				if !strings.Contains(newModule, "github.com") {
-					repo, err := git.Clone(memory.NewStorage(), nil, &git.CloneOptions{
-						URL: strings.TrimRight(module, ".git"),
-					})
-
-					if err != nil {
-						return "", "", fmt.Errorf("failed to clone %s", newModule)
-					}
-
-					ref, err := repo.Head()
+					url, subdir := splitGitSubdir(root)
+					sha, tag, err := f.latestRemoteTag(url)
 					if err != nil {
 						return "", "", err
 					}
-					log.Print(ref)
+
+					return "git::" + url + subdir + "?ref=" + sha, tag, nil
 				} else {
 					hash, version, err := f.GetGithubLatestHash(newModule)
 					if err != nil {
@@ -279,9 +271,6 @@ func (f *Flags) UpdateSource(module string, moduleType string, version string) (
 
 					return "git::" + root + "?ref=" + hash, version, nil
 				}
-
-				// get latest hash for root
-				log.Print(root)
 			} else {
 				if strings.Contains(newModule, "github.com") {
 					if version != "" {
@@ -301,7 +290,23 @@ func (f *Flags) UpdateSource(module string, moduleType string, version string) (
 					return "git::" + root + "?ref=" + hash, version, nil
 				}
 
-				log.Info().Msgf("git != github")
+				// Other git hosts: resolve the tag (or newest tag) from a clone.
+				url, subdir := splitGitSubdir(root)
+				if version != "" {
+					sha, err := remoteTagSHA(url, version)
+					if err != nil {
+						return "", "", err
+					}
+
+					return "git::" + url + subdir + "?ref=" + sha, version, nil
+				}
+
+				sha, tag, err := f.latestRemoteTag(url)
+				if err != nil {
+					return "", "", err
+				}
+
+				return "git::" + url + subdir + "?ref=" + sha, tag, nil
 			}
 		}
 
