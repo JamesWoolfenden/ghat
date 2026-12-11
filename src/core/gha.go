@@ -295,13 +295,15 @@ func (f *Flags) UpdateGHA(file string) error {
 		if msg["tag_name"] != nil {
 			tag := msg["tag_name"].(string)
 
-			sha, err := resolveTagSHA(action[0], tag, f.GitHubToken)
+			sha, tagObject, err := resolveTagRef(action[0], tag, f.GitHubToken)
 			if err != nil {
 				log.Warn().Msgf("failed to retrieve commit hash for %s@%s: %s", action[0], tag, err)
 				continue
 			}
 
-			if isTagMutation(currentSHA, currentTag, sha, tag) &&
+			// A pin to the annotated tag object is the same tag, not a move;
+			// it is rewritten to the commit below.
+			if isTagMutation(currentSHA, currentTag, sha, tag) && currentSHA != tagObject &&
 				f.keepMovedTag(action[0]+"@"+tag, currentSHA, sha, f.commitVerification(ownerRepo(action[0]), sha)) {
 				continue
 			}
@@ -711,25 +713,44 @@ func ownerRepo(action string) string {
 // resolveTagSHA returns the commit SHA a tag points at, dereferencing
 // annotated tag objects to the underlying commit.
 func resolveTagSHA(action, tag, token string) (string, error) {
+	commit, _, err := resolveTagRef(action, tag, token)
+	return commit, err
+}
+
+// tagMatchesPin reports whether tag resolves to pinned, either as the commit
+// or as the annotated tag object itself (git resolves both, and some tools
+// pin the tag object).
+func tagMatchesPin(action, tag, pinned, token string) (commit string, matches bool, err error) {
+	commit, object, err := resolveTagRef(action, tag, token)
+	if err != nil {
+		return "", false, err
+	}
+	return commit, pinned == commit || (object != "" && pinned == object), nil
+}
+
+// resolveTagRef returns the commit a tag points at and, for an annotated tag,
+// the tag object's own SHA (empty for a lightweight tag).
+func resolveTagRef(action, tag, token string) (commit, tagObject string, err error) {
 	payload, err := getHash(ownerRepo(action), tag, token)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	body, ok := payload.(map[string]interface{})
 	if !ok {
-		return "", fmt.Errorf("unexpected ref payload for %s@%s", action, tag)
+		return "", "", fmt.Errorf("unexpected ref payload for %s@%s", action, tag)
 	}
 	object, ok := body["object"].(map[string]interface{})
 	if !ok {
-		return "", fmt.Errorf("ref %s@%s has no object", action, tag)
+		return "", "", fmt.Errorf("ref %s@%s has no object", action, tag)
 	}
 	sha, _ := object["sha"].(string)
 	if t, _ := object["type"].(string); t == "tag" {
+		tagObject = sha
 		if tagURL, _ := object["url"].(string); tagURL != "" {
 			if tagPayload, err := GetGithubBody(token, tagURL); err == nil {
 				if tagMap, ok := tagPayload.(map[string]interface{}); ok {
-					if tagObject, ok := tagMap["object"].(map[string]interface{}); ok {
-						if commitSha, ok := tagObject["sha"].(string); ok {
+					if target, ok := tagMap["object"].(map[string]interface{}); ok {
+						if commitSha, ok := target["sha"].(string); ok {
 							sha = commitSha
 						}
 					}
@@ -737,10 +758,10 @@ func resolveTagSHA(action, tag, token string) (string, error) {
 			}
 		}
 	}
-	if sha == "" {
-		return "", fmt.Errorf("no sha for %s@%s", action, tag)
+	if sha == "" || sha == tagObject {
+		return "", "", fmt.Errorf("no commit sha for %s@%s", action, tag)
 	}
-	return sha, nil
+	return sha, tagObject, nil
 }
 
 // commitVerification returns a short " (new commit: …)" suffix describing the

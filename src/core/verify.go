@@ -85,13 +85,24 @@ type VerifyOptions struct {
 // them. It is safe for concurrent use.
 type Verifier struct {
 	opts VerifyOptions
-	mu   sync.Mutex
+	mu   *sync.Mutex
 	memo map[string][]PinFinding
 }
 
 // NewVerifier returns a Verifier for opts.
 func NewVerifier(opts VerifyOptions) *Verifier {
-	return &Verifier{opts: opts, memo: map[string][]PinFinding{}}
+	return &Verifier{opts: opts, mu: &sync.Mutex{}, memo: map[string][]PinFinding{}}
+}
+
+// withTrusted returns a Verifier that shares v's lookups but trusts the given
+// image registries (a repository's own .ghat.yml).
+func (v *Verifier) withTrusted(trusted []string) *Verifier {
+	if len(trusted) == 0 {
+		return v
+	}
+	opts := v.opts
+	opts.TrustedRegistries = append(append([]string(nil), opts.TrustedRegistries...), trusted...)
+	return &Verifier{opts: opts, mu: v.mu, memo: v.memo}
 }
 
 // VerifyPins checks every pinned reference in one file: GitHub workflows and
@@ -348,7 +359,7 @@ func (v *Verifier) commitChecks(d dep) []PinFinding {
 	tagMatches := false
 
 	if d.pinnedTag != "" {
-		got, err := resolveTagSHA(repo, d.pinnedTag, tok)
+		got, matches, err := tagMatchesPin(repo, d.pinnedTag, d.pinnedSHA, tok)
 		switch {
 		case err != nil && isNotFound(err):
 			out = append(out, PinFinding{Check: CheckTagMissing, Severity: SeverityError,
@@ -356,7 +367,7 @@ func (v *Verifier) commitChecks(d dep) []PinFinding {
 		case err != nil:
 			out = append(out, PinFinding{Check: CheckLookupFailed, Severity: SeverityNote,
 				Detail: fmt.Sprintf("resolving %s@%s: %v", repo, d.pinnedTag, err)})
-		case got != d.pinnedSHA:
+		case !matches:
 			out = append(out, PinFinding{Check: CheckMovedTag, Severity: SeverityError, ResolvedSHA: got,
 				Detail: fmt.Sprintf("tag %s now resolves to %s, pinned %s: the tag was moved, or the comment never matched the pin",
 					d.pinnedTag, shortSHA(got), shortSHA(d.pinnedSHA))})

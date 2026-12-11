@@ -54,14 +54,14 @@ func checkPinComment(d dep, token string) checkResult {
 	if d.pinnedSHA == "" || d.pinnedTag == "" {
 		return checkResult{"pin-comment", checkSkip, "no tag comment"}
 	}
-	got, err := resolveTagSHA(d.owner+"/"+d.repo, d.pinnedTag, token)
+	got, ok, err := tagMatchesPin(d.owner+"/"+d.repo, d.pinnedTag, d.pinnedSHA, token)
 	if err != nil {
 		if isNotFound(err) {
 			return checkResult{"pin-comment", checkFail, fmt.Sprintf("tag %s not found upstream", d.pinnedTag)}
 		}
 		return checkResult{"pin-comment", checkSkip, "lookup failed"}
 	}
-	if got != d.pinnedSHA {
+	if !ok {
 		return checkResult{"pin-comment", checkFail,
 			fmt.Sprintf("tag %s → %s, pinned %s", d.pinnedTag, shortSHA(got), shortSHA(d.pinnedSHA))}
 	}
@@ -82,7 +82,7 @@ func checkUpstreamPin(d dep, repo map[string]interface{}, token string) checkRes
 	}
 
 	if d.pinnedTag != "" {
-		if got, err := resolveTagSHA(d.owner+"/"+d.repo, d.pinnedTag, token); err == nil && got == d.pinnedSHA {
+		if _, ok, err := tagMatchesPin(d.owner+"/"+d.repo, d.pinnedTag, d.pinnedSHA, token); err == nil && ok {
 			return checkResult{"upstream-pin", checkPass, ""}
 		}
 	}

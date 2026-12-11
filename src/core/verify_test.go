@@ -2,6 +2,7 @@ package core
 
 import (
 	"net/http"
+	"strings"
 	"testing"
 )
 
@@ -216,5 +217,36 @@ module "d" {
 func TestVerifyPins_UnknownFile(t *testing.T) {
 	if fs := VerifyPins("README.md", []byte("uses: a/b@v1"), VerifyOptions{Online: true}); len(fs) != 0 {
 		t.Errorf("want no findings for README, got %v", fs)
+	}
+}
+
+// annotatedTagAPI serves a.b/hook where v1.0.0 is an annotated tag: the ref
+// points at tag object tagObjSHA, which points at commit upstreamSHA.
+const tagObjSHA = "44444444444444444444444444444444444444dd"
+
+func annotatedTagAPI(w http.ResponseWriter, r *http.Request) {
+	switch {
+	case strings.HasSuffix(r.URL.Path, "/git/ref/tags/v1.0.0"), strings.HasSuffix(r.URL.Path, "/git/refs/tags/v1.0.0"):
+		_, _ = w.Write([]byte(`{"object":{"type":"tag","sha":"` + tagObjSHA + `","url":"https://api.github.com/repos/a/hook/git/tags/` + tagObjSHA + `"}}`))
+	case strings.HasSuffix(r.URL.Path, "/git/tags/"+tagObjSHA):
+		_, _ = w.Write([]byte(`{"object":{"type":"commit","sha":"` + upstreamSHA + `"}}`))
+	default:
+		http.NotFound(w, r)
+	}
+}
+
+func TestVerifyPins_AnnotatedTagObjectPinIsNotMoved(t *testing.T) {
+	fakeGitHub(t, annotatedTagAPI)
+	for _, pin := range []string{tagObjSHA, upstreamSHA} {
+		cfg := "repos:\n  - repo: https://github.com/a/hook\n    rev: " + pin + " # frozen: v1.0.0\n"
+		for _, f := range VerifyPins(".pre-commit-config.yaml", []byte(cfg), VerifyOptions{Online: true}) {
+			if f.Severity == SeverityError {
+				t.Errorf("pin %s: unexpected %s: %s", pin[:8], f.Check, f.Detail)
+			}
+		}
+	}
+	cfg := "repos:\n  - repo: https://github.com/a/hook\n    rev: " + otherSHA + " # frozen: v1.0.0\n"
+	if got := checksOf(VerifyPins(".pre-commit-config.yaml", []byte(cfg), VerifyOptions{Online: true})); len(got) == 0 {
+		t.Error("a pin that matches neither the commit nor the tag object must be reported")
 	}
 }
