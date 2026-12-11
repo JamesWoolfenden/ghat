@@ -111,3 +111,17 @@ func TestPinnerCommandsAcceptStable(t *testing.T) {
 		}
 	}
 }
+
+func TestImageCommandsAcceptPinOnly(t *testing.T) {
+	for _, cmd := range []*cli.Command{kubeCmd, dockCmd, orgCmd} {
+		found := false
+		for _, fl := range cmd.Flags {
+			if fl.Names()[0] == "pin-only" {
+				found = true
+			}
+		}
+		if !found {
+			t.Errorf("%s has no --pin-only flag, so image tags would always move", cmd.Name)
+		}
+	}
+}

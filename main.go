@@ -922,6 +922,7 @@ var orgCmd = &cli.Command{
 	Usage:     "run ghat all across every non-fork repo for a GitHub/GitLab user, org or group",
 	UsageText: "ghat org [--provider github|gitlab] [--owner name] [--limit 10] [--dry-run] [--pr]",
 	Flags: []cli.Flag{
+		pinOnlyFlag(),
 		&cli.StringFlag{
 			Name:  "provider",
 			Usage: "code host: github or gitlab",
@@ -1014,6 +1015,7 @@ var orgCmd = &cli.Command{
 			Threshold:   c.Int("rate-threshold"),
 			Parallelism: c.Int("parallelism"),
 			Stable:      c.Uint("stable"),
+			PinOnly:     c.Bool("pin-only"),
 		}
 		if flags.Token == "" {
 			if strings.EqualFold(flags.Provider, "gitlab") {

@@ -29,6 +29,7 @@ type OrgFlags struct {
 	AutoMerge   bool
 	Threshold   int  // pause when fewer than this many API requests remain
 	Stable      uint // --stable cooldown in days applied to every update (0 = none)
+	PinOnly     bool // pin what is written without moving to a newer version
 	Parallelism int  // number of repos to process concurrently (0/1 = sequential)
 }
 
@@ -179,6 +180,7 @@ func (o *OrgFlags) processRepo(host hostProvider, repo hostRepo) RepoResult {
 	}
 	days := o.Stable
 	myFlags.Days = &days
+	myFlags.PinOnly = o.PinOnly
 	if err := myFlags.InitializeCache(); err != nil {
 		result.Status = "error"
 		result.Error = fmt.Errorf("cache init: %w", err)
