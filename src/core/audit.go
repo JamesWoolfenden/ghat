@@ -588,6 +588,7 @@ func (f *Flags) collectPreCommitDeps() []dep {
 
 func (f *Flags) collectTerraformDeps() []dep {
 	seen := map[string]bool{}
+	locks := map[string]map[string]string{} // dir -> provider -> locked version
 	var deps []dep
 	for _, file := range f.Entries {
 		if filepath.Ext(file) != ".tf" {
@@ -600,6 +601,12 @@ func (f *Flags) collectTerraformDeps() []dep {
 		hf, _ := hclwrite.ParseConfig(body, file, hcl.Pos{Line: 1, Column: 1})
 		if hf == nil {
 			continue
+		}
+		dir := filepath.Dir(file)
+		locked, ok := locks[dir]
+		if !ok {
+			locked = lockedProviderVersions(filepath.Join(dir, ".terraform.lock.hcl"))
+			locks[dir] = locked
 		}
 		for _, block := range hf.Body().Blocks() {
 			switch block.Type() {
@@ -625,8 +632,13 @@ func (f *Flags) collectTerraformDeps() []dep {
 						if err != nil || p.Namespace == "" || p.Type == "" {
 							continue
 						}
-						// A constraint such as "~> 5.0" names no installed version.
+						// The lock file records the version actually installed, so it
+						// wins. Without it, only an exact pin names a version: a
+						// constraint such as "~> 5.0" does not.
 						cur := strings.TrimSpace(p.CurrentVersion)
+						if v := locked[p.Namespace+"/"+p.Type]; v != "" {
+							cur = v
+						}
 						if cur == "" || hasVersionConstraint(cur) {
 							continue
 						}
@@ -645,6 +657,35 @@ func (f *Flags) collectTerraformDeps() []dep {
 		}
 	}
 	return deps
+}
+
+// lockedProviderVersions reads a .terraform.lock.hcl and returns the version
+// selected for each provider, keyed by "namespace/type". A missing or
+// unparseable file gives an empty map.
+func lockedProviderVersions(path string) map[string]string {
+	out := map[string]string{}
+	body, err := os.ReadFile(path)
+	if err != nil {
+		return out
+	}
+	hf, _ := hclwrite.ParseConfig(body, path, hcl.Pos{Line: 1, Column: 1})
+	if hf == nil {
+		return out
+	}
+	for _, block := range hf.Body().Blocks() {
+		if block.Type() != "provider" || len(block.Labels()) != 1 {
+			continue
+		}
+		// The label is the full address: registry.terraform.io/hashicorp/aws.
+		parts := strings.Split(block.Labels()[0], "/")
+		if len(parts) < 2 {
+			continue
+		}
+		if v := GetStringValue(block, "version"); v != "" {
+			out[parts[len(parts)-2]+"/"+parts[len(parts)-1]] = v
+		}
+	}
+	return out
 }
 
 // moduleSourceRef returns the ?ref= a git module source pins, or "".

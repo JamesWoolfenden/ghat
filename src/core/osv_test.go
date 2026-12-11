@@ -571,3 +571,81 @@ func TestResolveModuleRef(t *testing.T) {
 		t.Fatalf("providers are not resolved, got %q", got.refSHA)
 	}
 }
+
+const sampleLock = `# This file is maintained automatically by "terraform init".
+provider "registry.terraform.io/hashicorp/aws" {
+  version     = "5.31.0"
+  constraints = "~> 5.0"
+  hashes = [
+    "h1:abc=",
+    "zh:def",
+  ]
+}
+
+provider "registry.terraform.io/hashicorp/random" {
+  version     = "3.6.0"
+  constraints = "~> 3.0"
+  hashes      = ["h1:xyz="]
+}
+`
+
+func TestLockedProviderVersions(t *testing.T) {
+	dir := t.TempDir()
+	lock := filepath.Join(dir, ".terraform.lock.hcl")
+	if err := os.WriteFile(lock, []byte(sampleLock), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got := lockedProviderVersions(lock)
+	if got["hashicorp/aws"] != "5.31.0" || got["hashicorp/random"] != "3.6.0" || len(got) != 2 {
+		t.Fatalf("got %v", got)
+	}
+	if got := lockedProviderVersions(filepath.Join(dir, "missing.hcl")); len(got) != 0 {
+		t.Fatalf("a missing lock file must give an empty map, got %v", got)
+	}
+	bad := filepath.Join(dir, "bad.hcl")
+	if err := os.WriteFile(bad, []byte("provider {{{ not hcl"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := lockedProviderVersions(bad); len(got) != 0 {
+		t.Fatalf("an unparseable lock file must give an empty map, got %v", got)
+	}
+}
+
+func TestCollectTerraformDepsUsesLockFile(t *testing.T) {
+	dir := t.TempDir()
+	tf := filepath.Join(dir, "main.tf")
+	src := `terraform {
+  required_providers {
+    aws    = { source = "hashicorp/aws", version = "~> 5.0" }
+    random = { source = "hashicorp/random", version = "3.5.0" }
+    null   = { source = "hashicorp/null", version = "~> 3.0" }
+  }
+}
+`
+	if err := os.WriteFile(tf, []byte(src), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f := &Flags{Entries: []string{tf}}
+
+	// No lock file: only the exact pin names a version.
+	if deps := f.collectTerraformDeps(); len(deps) != 1 || deps[0].version != "3.5.0" {
+		t.Fatalf("without a lock file: %+v", deps)
+	}
+
+	if err := os.WriteFile(filepath.Join(dir, ".terraform.lock.hcl"), []byte(sampleLock), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	versions := map[string]string{}
+	for _, d := range f.collectTerraformDeps() {
+		versions[d.owner+"/"+d.repo] = d.version
+	}
+	if versions["hashicorp/terraform-provider-aws"] != "5.31.0" {
+		t.Errorf("a constraint must resolve through the lock file, got %v", versions)
+	}
+	if versions["hashicorp/terraform-provider-random"] != "3.6.0" {
+		t.Errorf("the locked version is what is installed, so it wins over the pin, got %v", versions)
+	}
+	if _, ok := versions["hashicorp/terraform-provider-null"]; ok {
+		t.Errorf("a constraint with no lock entry names no version, got %v", versions)
+	}
+}
