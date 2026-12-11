@@ -228,11 +228,13 @@ type floatingToolRule struct {
 //   - setup-terraform terraform_version and setup-opentofu tofu_version
 //     default to "latest"
 //   - golangci-lint-action uses "latest" when version is empty
+//   - zizmor-action version defaults to "latest"
 //   - sbom-action / download-syft, trivy-action and cosign-installer default
 //     to a fixed release, so only an explicit moving value floats
 var floatingToolRules = map[string]floatingToolRule{
 	"goreleaser/goreleaser-action":      {input: "version", absentFloats: true},
 	"hashicorp/setup-terraform":         {input: "terraform_version", absentFloats: true},
+	"zizmorcore/zizmor-action":          {input: "version", absentFloats: true},
 	"opentofu/setup-opentofu":           {input: "tofu_version", absentFloats: true},
 	"golangci/golangci-lint-action":     {input: "version", absentFloats: true, fileInput: "version-file"},
 	"anchore/sbom-action":               {input: "syft-version"},

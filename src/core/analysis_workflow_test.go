@@ -75,6 +75,8 @@ func TestAnalyzeWorkflowFloatingInputs(t *testing.T) {
 		{"anchore/sbom-action/download-syft", nil, nil},
 		{"anchore/sbom-action/download-syft", map[string]string{"syft-version": "latest"}, []string{"syft-version=latest"}},
 		{"actions/setup-go", map[string]string{"go-version": "${{ matrix.go }}"}, nil},
+		{"zizmorcore/zizmor-action", nil, []string{"version (unset)"}},
+		{"zizmorcore/zizmor-action", map[string]string{"version": "1.33.1"}, nil},
 		{"actions/checkout", nil, nil},
 	}
 	for _, c := range cases {
