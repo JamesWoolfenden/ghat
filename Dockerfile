@@ -1,7 +1,7 @@
 # holden:ignore:HLD_DF_003 this image is ghat's Docker container action (action.yml
 # runs.using: docker). GitHub requires container actions to run as the default
 # root user, or they cannot write to GITHUB_WORKSPACE, which ghat edits in place.
-FROM golang:1.26.11-alpine@sha256:ecb67f987aa1a57794c91d19ade7ae0209f2f0f5496aaef9e6ae85ddf92d02ab AS build
+FROM golang:1.26.12-alpine@sha256:e48d0fb2a2d1aa6959b08cc4424ac6ec0f166af3812b6beec13b56dfc401c674 AS build
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
