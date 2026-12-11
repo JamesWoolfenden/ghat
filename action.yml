@@ -8,7 +8,7 @@ branding:
 
 inputs:
   verb:
-    description: ghat subcommand to run (sweep, swot, shake, sift, swipe, stun, kube, dock, audit)
+    description: ghat subcommand to run (sweep, swot, shake, sift, swipe, stun, kube, dock, audit, harden, check)
     required: false
     default: sweep
   directory:
@@ -29,6 +29,18 @@ inputs:
     default: ""
   dryrun:
     description: Show changes without writing files
+    required: false
+    default: "false"
+  sarif:
+    description: "check only: write a SARIF 2.1.0 report to this path (e.g. ghat.sarif) for github/codeql-action/upload-sarif"
+    required: false
+    default: ""
+  fail_on:
+    description: "check only: lowest severity that fails the step (error, warning or note)"
+    required: false
+    default: "error"
+  offline:
+    description: "check only: static checks, no network requests"
     required: false
     default: "false"
   github_token:

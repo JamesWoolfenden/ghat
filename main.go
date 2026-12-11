@@ -38,8 +38,10 @@ func main() {
 				log.Logger = zerolog.Nop()
 				return nil
 			}
-			fmt.Println(banner.Inline("ghat"))
-			fmt.Println("version:", version.Version)
+			// Banner and version go to stderr: stdout is reserved for command
+			// output, which --json and --sarif make machine-readable.
+			fmt.Fprintln(os.Stderr, banner.Inline("ghat"))
+			fmt.Fprintln(os.Stderr, "version:", version.Version)
 			return nil
 		},
 		Commands: []*cli.Command{
@@ -219,6 +221,7 @@ func main() {
 			subCmd,
 			sweepCmd,
 			auditCmd,
+			checkCmd,
 			orgCmd,
 			lspCmd,
 		},
@@ -933,6 +936,73 @@ var auditCmd = &cli.Command{
 		}
 
 		return myFlags.Action(core.ActionAudit)
+	},
+}
+
+var checkCmd = &cli.Command{
+	Name:      "check",
+	Usage:     "read-only: verifies every pin (unpinned refs, moved tags, imposter commits, cooldown, advisories) and exits non-zero on findings",
+	UsageText: "ghat check -d . [--offline] [--stable N] [--fail-on error|warning|note] [--json|--sarif]",
+	Flags: []cli.Flag{
+		&cli.StringFlag{Name: "directory", Aliases: []string{"d"}, Usage: "directory to scan", Value: "."},
+		&cli.StringFlag{Name: "file", Aliases: []string{"f"}, Usage: "check a single file (overrides --directory)"},
+		&cli.StringFlag{Name: "exclude", Usage: "regex pattern; matching scanned paths are skipped"},
+		&cli.BoolFlag{Name: "offline", Usage: "static checks only: no network requests"},
+		&cli.UintFlag{Name: "stable", Aliases: []string{"s"}, Usage: "flag pins committed within the last N days (too-fresh)", Category: "delay"},
+		&cli.StringFlag{Name: "fail-on", Usage: "lowest severity that fails the run: error, warning or note", Value: core.SeverityError},
+		&cli.BoolFlag{Name: "json", Usage: "write the report as JSON on stdout"},
+		&cli.BoolFlag{Name: "sarif", Usage: "write the report as SARIF 2.1.0 on stdout (for code scanning upload)"},
+		&cli.StringFlag{
+			Name: "token", Aliases: []string{"t"}, Usage: "GitHub PAT token",
+			Category: "authentication", EnvVars: []string{"GITHUB_TOKEN", "GITHUB_API"},
+		},
+		&cli.DurationFlag{Name: "timeout", Usage: "HTTP timeout for API calls (e.g. 30s, 2m)", Value: 30 * time.Second},
+	},
+	Action: func(c *cli.Context) error {
+		failOn := c.String("fail-on")
+		if core.SeverityRank(failOn) == 0 {
+			return cli.Exit(fmt.Sprintf("--fail-on must be error, warning or note, not %q", failOn), 2)
+		}
+		if c.Bool("json") && c.Bool("sarif") {
+			return cli.Exit("--json and --sarif are exclusive", 2)
+		}
+
+		myFlags := core.NewFlags()
+		myFlags.Directory = c.String("directory")
+		myFlags.File = c.String("file")
+		myFlags.Exclude = c.String("exclude")
+		myFlags.GitHubToken = c.String("token")
+		myFlags.HTTPTimeout = c.Duration("timeout")
+		if err := myFlags.InitializeCache(); err != nil {
+			return cli.Exit(fmt.Sprintf("failed to initialize cache: %v", err), 2)
+		}
+
+		findings, err := myFlags.CheckPins(core.VerifyOptions{
+			Online: !c.Bool("offline"),
+			Stable: c.Uint("stable"),
+		})
+		if err != nil {
+			return cli.Exit(err.Error(), 2)
+		}
+
+		switch {
+		case c.Bool("json"):
+			r := core.NewReport("check")
+			r.Findings = findings
+			err = r.WriteJSON(os.Stdout)
+		case c.Bool("sarif"):
+			err = core.WriteSARIF(os.Stdout, findings)
+		default:
+			err = core.WriteFindingsTable(os.Stdout, findings)
+		}
+		if err != nil {
+			return cli.Exit(err.Error(), 2)
+		}
+
+		if core.FailsAt(findings, failOn) {
+			return cli.Exit("", 1)
+		}
+		return nil
 	},
 }
 

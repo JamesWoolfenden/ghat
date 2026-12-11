@@ -3,7 +3,6 @@ package core
 import (
 	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
 	"regexp"
 )
@@ -37,29 +36,8 @@ func (f *Flags) Action(action string) error {
 		return &actionIsEmptyError{}
 	}
 
-	if f.File != "" {
-		if _, err := os.Stat(f.File); err != nil {
-			pwd, err := os.Getwd()
-			if err != nil {
-				return &workingDirectoryError{pwd}
-			}
-			f.File = filepath.Join(pwd, f.File)
-		}
-
-		f.Entries = append(f.Entries, f.File)
-	} else {
-		f.Entries, err = GetFiles(f.Directory)
-
-		if err != nil {
-			return &directoryReadError{f.Directory}
-		}
-	}
-
-	if f.Exclude != "" {
-		f.Entries, err = filterExcluded(f.Entries, f.Exclude)
-		if err != nil {
-			return &invalidExcludePatternError{pattern: f.Exclude, err: err}
-		}
+	if err = f.collectEntries(); err != nil {
+		return err
 	}
 
 	err = errors.Join(executeAction(action, f), f.movedTagsErr())
