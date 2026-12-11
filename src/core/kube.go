@@ -78,9 +78,9 @@ func (f *Flags) UpdateKube(file string) error {
 		}
 
 		// Detect tag mutation: same tag, different digest.
-		if cur, ok := pinnedImages[imgRef.Tag]; ok && isTagMutation(cur, imgRef.Tag, digest, imgRef.Tag) {
-			log.Warn().Msgf("SUSPICIOUS: %s — digest changed from %s to %s with the same tag. "+
-				"The image tag may have been repointed to a different layer. Verify before accepting.", imageStr, cur, digest)
+		if cur, ok := pinnedImages[imgRef.Tag]; ok && isTagMutation(cur, imgRef.Tag, digest, imgRef.Tag) &&
+			f.keepMovedTag(imageStr, cur, digest, "") {
+			continue
 		}
 
 		// For already-SHA-pinned images: replace only the digest, preserving
@@ -250,9 +250,9 @@ func (f *Flags) UpdateCompose(file string) error {
 			log.Warn().Err(err).Str("image", imageStr).Msg("failed to get digest, skipping")
 			continue
 		}
-		if cur, ok := pinnedImages[imgRef.Tag]; ok && isTagMutation(cur, imgRef.Tag, digest, imgRef.Tag) {
-			log.Warn().Msgf("SUSPICIOUS: %s — digest changed from %s to %s with the same tag. "+
-				"Verify before accepting.", imageStr, cur, digest)
+		if cur, ok := pinnedImages[imgRef.Tag]; ok && isTagMutation(cur, imgRef.Tag, digest, imgRef.Tag) &&
+			f.keepMovedTag(imageStr, cur, digest, "") {
+			continue
 		}
 		replacement = rewritePinnedImage(replacement, imageStr, imgRef, digest, bareDigest)
 	}

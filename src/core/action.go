@@ -62,7 +62,7 @@ func (f *Flags) Action(action string) error {
 		}
 	}
 
-	err = executeAction(action, f)
+	err = errors.Join(executeAction(action, f), f.movedTagsErr())
 	if err != nil {
 		return &executeActionError{action: action, err: err}
 	}

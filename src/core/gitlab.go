@@ -168,9 +168,9 @@ func (f *Flags) UpdateGitlab() error {
 		}
 
 		// Detect tag mutation: same tag, different digest.
-		if cur, ok := pinnedImages[imgRef.Tag]; ok && isTagMutation(cur, imgRef.Tag, digest, imgRef.Tag) {
-			log.Warn().Msgf("SUSPICIOUS: %s — digest changed from %s to %s with the same tag. "+
-				"The image tag may have been repointed to a different layer. Verify before accepting.", imageStr, cur, digest)
+		if cur, ok := pinnedImages[imgRef.Tag]; ok && isTagMutation(cur, imgRef.Tag, digest, imgRef.Tag) &&
+			f.keepMovedTag(imageStr, cur, digest, "") {
+			continue
 		}
 
 		// Create new image reference with digest

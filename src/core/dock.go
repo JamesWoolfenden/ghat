@@ -190,9 +190,9 @@ func (f *Flags) pinDockerImage(kind, imageStr, line string, priorLines []string,
 		return "", false
 	}
 
-	if cur, ok := pinned[imgRef.Tag]; ok && isTagMutation(cur, imgRef.Tag, digest, imgRef.Tag) {
-		log.Warn().Msgf("SUSPICIOUS: %s — digest changed from %s to %s with the same tag. "+
-			"The image tag may have been repointed. Verify before accepting.", bareResolved, cur, digest)
+	if cur, ok := pinned[imgRef.Tag]; ok && isTagMutation(cur, imgRef.Tag, digest, imgRef.Tag) &&
+		f.keepMovedTag(bareResolved, cur, digest, "") {
+		return "", false
 	}
 
 	if strings.Contains(imageStr, "$") {

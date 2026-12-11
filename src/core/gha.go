@@ -301,10 +301,9 @@ func (f *Flags) UpdateGHA(file string) error {
 				continue
 			}
 
-			if isTagMutation(currentSHA, currentTag, sha, tag) {
-				log.Warn().Msgf("SUSPICIOUS: %s@%s — SHA changed from %s to %s with the same tag%s. "+
-					"The tag may have been moved to a different commit. Verify this is intentional before accepting.",
-					action[0], tag, currentSHA, sha, f.commitVerification(ownerRepo(action[0]), sha))
+			if isTagMutation(currentSHA, currentTag, sha, tag) &&
+				f.keepMovedTag(action[0]+"@"+tag, currentSHA, sha, f.commitVerification(ownerRepo(action[0]), sha)) {
+				continue
 			}
 
 			// Don't downgrade: if the current pin is semver-higher than what the
@@ -358,9 +357,9 @@ func (f *Flags) UpdateGHA(file string) error {
 			continue
 		}
 
-		if cur, ok := pinnedImages[imgRef.Tag]; ok && isTagMutation(cur, imgRef.Tag, digest, imgRef.Tag) {
-			log.Warn().Msgf("SUSPICIOUS: %s — digest changed from %s to %s with the same tag. "+
-				"The image tag may have been repointed. Verify before accepting.", imageStr, cur, digest)
+		if cur, ok := pinnedImages[imgRef.Tag]; ok && isTagMutation(cur, imgRef.Tag, digest, imgRef.Tag) &&
+			f.keepMovedTag(imageStr, cur, digest, "") {
+			continue
 		}
 
 		replacement = rewritePinnedImage(replacement, imageStr, imgRef, digest, bareDigest)

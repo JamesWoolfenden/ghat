@@ -69,12 +69,14 @@ func main() {
 					}
 
 					myFlags.PinOnly = c.Bool("pin-only")
+					myFlags.AcceptMovedTags = c.Bool("accept-moved-tags")
 					myFlags.Exclude = c.String("exclude")
 
 					return myFlags.Action("stun")
 				},
 				Flags: []cli.Flag{
 					pinOnlyFlag(),
+					acceptMovedTagsFlag(),
 					&cli.StringFlag{
 						Name:     "directory",
 						Aliases:  []string{"d"},
@@ -265,6 +267,15 @@ func pinOnlyFlag() *cli.BoolFlag {
 	}
 }
 
+// acceptMovedTagsFlag is --accept-moved-tags. By default a pinned tag that now
+// resolves to a different commit or digest keeps its old pin and the run fails.
+func acceptMovedTagsFlag() *cli.BoolFlag {
+	return &cli.BoolFlag{
+		Name:  "accept-moved-tags",
+		Usage: "write the new pin when a pinned tag has moved upstream (default: keep the old pin and fail)",
+	}
+}
+
 // applyStable sets the cooldown only when --stable was given, so a command run
 // without it behaves exactly as before.
 func applyStable(c *cli.Context, f *core.Flags) {
@@ -345,6 +356,7 @@ var swotCmd = &cli.Command{
 			Name:  "pin-only",
 			Usage: "pin current tag to SHA without checking for upgrades",
 		},
+		acceptMovedTagsFlag(),
 		&cli.BoolFlag{
 			Name:  "pr",
 			Usage: "commit changes to a branch and open a pull request; exits non-zero if changes were needed",
@@ -377,6 +389,7 @@ var swotCmd = &cli.Command{
 		myFlags.DryRun = c.Bool("dry-run")
 		myFlags.ContinueOnError = c.Bool("continue-on-error")
 		myFlags.PinOnly = c.Bool("pin-only")
+		myFlags.AcceptMovedTags = c.Bool("accept-moved-tags")
 		myFlags.GitHubToken = githubToken()
 		myFlags.HTTPTimeout = c.Duration("timeout")
 
@@ -563,6 +576,7 @@ var kubeCmd = &cli.Command{
 	Usage:   "pins container images in Kubernetes manifests to SHA digests",
 	Flags: []cli.Flag{
 		pinOnlyFlag(),
+		acceptMovedTagsFlag(),
 		stableFlag(),
 		&cli.StringFlag{
 			Name:    "directory",
@@ -599,6 +613,7 @@ var kubeCmd = &cli.Command{
 		myFlags.GitHubToken = githubToken()
 		applyStable(c, myFlags)
 		myFlags.PinOnly = c.Bool("pin-only")
+		myFlags.AcceptMovedTags = c.Bool("accept-moved-tags")
 
 		if myFlags.File == "" {
 			var err error
@@ -618,6 +633,7 @@ var dockCmd = &cli.Command{
 	Usage:   "pins Dockerfile FROM and COPY --from images to SHA digests",
 	Flags: []cli.Flag{
 		pinOnlyFlag(),
+		acceptMovedTagsFlag(),
 		stableFlag(),
 		&cli.StringFlag{
 			Name:    "directory",
@@ -654,6 +670,7 @@ var dockCmd = &cli.Command{
 		myFlags.GitHubToken = githubToken()
 		applyStable(c, myFlags)
 		myFlags.PinOnly = c.Bool("pin-only")
+		myFlags.AcceptMovedTags = c.Bool("accept-moved-tags")
 
 		if myFlags.File == "" {
 			var err error
@@ -767,6 +784,7 @@ var sweepCmd = &cli.Command{
 			Name:  "pin-only",
 			Usage: "pin current tag to SHA without checking for upgrades",
 		},
+		acceptMovedTagsFlag(),
 		&cli.BoolFlag{
 			Name:  "pr",
 			Usage: "commit changes to a branch and open a pull request; exits non-zero if changes were needed",
@@ -799,6 +817,7 @@ var sweepCmd = &cli.Command{
 		myFlags.Exclude = c.String("exclude")
 		myFlags.Update = c.Bool("update")
 		myFlags.PinOnly = c.Bool("pin-only")
+		myFlags.AcceptMovedTags = c.Bool("accept-moved-tags")
 		myFlags.GitHubToken = c.String("token")
 		myFlags.HTTPTimeout = c.Duration("timeout")
 
@@ -923,6 +942,7 @@ var orgCmd = &cli.Command{
 	UsageText: "ghat org [--provider github|gitlab] [--owner name] [--limit 10] [--dry-run] [--pr]",
 	Flags: []cli.Flag{
 		pinOnlyFlag(),
+		acceptMovedTagsFlag(),
 		&cli.StringFlag{
 			Name:  "provider",
 			Usage: "code host: github or gitlab",
@@ -1016,6 +1036,8 @@ var orgCmd = &cli.Command{
 			Parallelism: c.Int("parallelism"),
 			Stable:      c.Uint("stable"),
 			PinOnly:     c.Bool("pin-only"),
+
+			AcceptMovedTags: c.Bool("accept-moved-tags"),
 		}
 		if flags.Token == "" {
 			if strings.EqualFold(flags.Provider, "gitlab") {
@@ -1031,7 +1053,7 @@ var orgCmd = &cli.Command{
 			return err
 		}
 
-		var pinned, already, prOpen, errors int
+		var pinned, already, prOpen, errors, moved int
 		for _, r := range results {
 			switch r.Status {
 			case "pinned":
@@ -1050,6 +1072,10 @@ var orgCmd = &cli.Command{
 				errors++
 				fmt.Fprintf(os.Stderr, "  ERR %s: %v\n", r.Repo, r.Error)
 			}
+			for _, m := range r.MovedTags {
+				moved++
+				fmt.Fprintf(os.Stderr, "  MOVED %s: %s (kept existing pin)\n", r.Repo, m)
+			}
 			if len(r.Gaps) > 0 {
 				for _, g := range r.Gaps {
 					fmt.Fprintf(os.Stderr, "  GAP %s\n", g)
@@ -1059,6 +1085,9 @@ var orgCmd = &cli.Command{
 
 		fmt.Printf("\n%d pinned, %d already clean, %d PR already open, %d errors\n",
 			pinned, already, prOpen, errors)
+		if moved > 0 {
+			return fmt.Errorf("%d moved tag(s) kept at their existing pin; review, then rerun with --accept-moved-tags", moved)
+		}
 		return nil
 	},
 }

@@ -1,6 +1,7 @@
 package core
 
 import (
+	"errors"
 	"fmt"
 	"net/url"
 	"os"
@@ -15,22 +16,23 @@ import (
 )
 
 type OrgFlags struct {
-	Provider    string // "github" (default) or "gitlab"
-	BaseURL     string // self-hosted API root, e.g. https://gitlab.example.com
-	Owner       string
-	Repos       []string // explicit list; if set, Owner/Limit are ignored
-	Token       string   // PAT for Provider (clone/push/PR)
-	GitHubToken string   // separate PAT for api.github.com lookups during the sweep
-	Branch      string
-	Offset      int
-	Limit       int
-	DryRun      bool
-	OpenPR      bool
-	AutoMerge   bool
-	Threshold   int  // pause when fewer than this many API requests remain
-	Stable      uint // --stable cooldown in days applied to every update (0 = none)
-	PinOnly     bool // pin what is written without moving to a newer version
-	Parallelism int  // number of repos to process concurrently (0/1 = sequential)
+	Provider        string // "github" (default) or "gitlab"
+	BaseURL         string // self-hosted API root, e.g. https://gitlab.example.com
+	Owner           string
+	Repos           []string // explicit list; if set, Owner/Limit are ignored
+	Token           string   // PAT for Provider (clone/push/PR)
+	GitHubToken     string   // separate PAT for api.github.com lookups during the sweep
+	Branch          string
+	Offset          int
+	Limit           int
+	DryRun          bool
+	OpenPR          bool
+	AutoMerge       bool
+	Threshold       int  // pause when fewer than this many API requests remain
+	Stable          uint // --stable cooldown in days applied to every update (0 = none)
+	PinOnly         bool // pin what is written without moving to a newer version
+	AcceptMovedTags bool // write the new pin when a pinned tag has moved
+	Parallelism     int  // number of repos to process concurrently (0/1 = sequential)
 }
 
 type RepoResult struct {
@@ -39,6 +41,9 @@ type RepoResult struct {
 	PRUrl  string
 	Error  error
 	Gaps   []string
+	// MovedTags are pinned tags that now resolve elsewhere; their old pins
+	// were kept.
+	MovedTags []string
 }
 
 // gapPattern describes a version-pinning pattern ghat does not yet handle.
@@ -186,10 +191,17 @@ func (o *OrgFlags) processRepo(host hostProvider, repo hostRepo) RepoResult {
 		result.Error = fmt.Errorf("cache init: %w", err)
 		return result
 	}
+	myFlags.AcceptMovedTags = o.AcceptMovedTags
 	if err := myFlags.Action(ActionSweep); err != nil {
-		result.Status = "error"
-		result.Error = fmt.Errorf("sweep: %w", err)
-		return result
+		// A moved tag keeps its old pin and the rest of the sweep still
+		// applies; report it and carry on so the repo's other pins land.
+		var moved *MovedTagsError
+		if !errors.As(err, &moved) || !onlyMovedTags(err) {
+			result.Status = "error"
+			result.Error = fmt.Errorf("sweep: %w", err)
+			return result
+		}
+		result.MovedTags = moved.Refs
 	}
 
 	result.Gaps = scanGaps(dir)
