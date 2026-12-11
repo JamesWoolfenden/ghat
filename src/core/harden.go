@@ -25,7 +25,7 @@ var (
 	// pushActions are actions that push or open PRs with the checkout's token.
 	pushActions = []string{"create-pull-request", "git-auto-commit", "add-and-commit", "github-push-action"}
 	// lowTrustTriggers run with a token or in a context an outsider can influence.
-	lowTrustTriggers = []string{"pull_request_target", "issue_comment", "issues", "workflow_run"}
+	lowTrustTriggers = []string{"pull_request_target", "issue_comment", "issues", "workflow_run", "discussion", "discussion_comment"}
 )
 
 type insertion struct {
@@ -419,6 +419,7 @@ var (
 	publishActions = []string{
 		"pypa/gh-action-pypi-publish@", "goreleaser/goreleaser-action@", "softprops/action-gh-release@",
 		"ncipollo/release-action@", "JS-DevTools/npm-publish@", "actions/create-release@",
+		"actions/upload-release-asset@", "svenstaro/upload-release-action@",
 	}
 )
 
