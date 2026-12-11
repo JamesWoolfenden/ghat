@@ -349,6 +349,9 @@ func (f *Flags) UpdateGHA(file string) error {
 	for _, imageStr := range containerImages {
 		imgRef := parseImageReference(imageStr)
 		bareDigest := hasBareDigestNoTag(imageStr)
+		if bareDigest {
+			imgRef.CommentTag = commentTagFor(string(buffer), imageStr)
+		}
 		digest, err := f.getImageDigest(&imgRef)
 		if err != nil {
 			log.Warn().Err(err).Str("image", imageStr).Msg("failed to get digest for container image, skipping")
@@ -360,15 +363,7 @@ func (f *Flags) UpdateGHA(file string) error {
 				"The image tag may have been repointed. Verify before accepting.", imageStr, cur, digest)
 		}
 
-		if at := strings.Index(imageStr, "@sha256:"); at >= 0 {
-			newRef := retagPrefix(imageStr[:at], imgRef) + "@" + digest
-			if bareDigest && imgRef.Tag != "" {
-				newRef += " # " + imgRef.Tag
-			}
-			replacement = strings.ReplaceAll(replacement, imageStr, newRef)
-		} else {
-			replacement = replaceWithComment(replacement, imageStr, formatImageWithDigest(imgRef, digest))
-		}
+		replacement = rewritePinnedImage(replacement, imageStr, imgRef, digest, bareDigest)
 	}
 
 	replacement = ensurePermissions(file, replacement)

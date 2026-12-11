@@ -313,8 +313,9 @@ FROM alpine:3.20@sha256:...    ->  FROM alpine:3.24@sha256:...   (tag and digest
 - **Major versions are included.** `postgres:15` becomes `postgres:17`, which for a database or a language runtime can break a build. Use `--pin-only` to pin the tag you wrote to its digest without moving it. Tags that are not versions (`latest`, `bookworm`) are pinned, not moved.
 - A tag that comes from a variable (`FROM python:${V}`) is pinned but never moved, since the file text would no longer match what was resolved.
 - If the registry can't be listed or a candidate's build date can't be found, the tag is left as written.
+- An image already pinned as `repo@sha256:... # 3.11` has its tag in the comment. That tag is followed the same way: if a newer release exists, the digest and the comment move together, and if not, the line is left exactly as it is. A comment that isn't a version (`# pinned by security`) is never read as a tag.
 
-`--pin-only` is available on `dock`, `kube`, `stun`, `swot` and `all`.
+`--pin-only` is available on `dock`, `kube`, `stun`, `org`, `swot` and `all`.
 
 ##### Security fixes skip the cooldown
 

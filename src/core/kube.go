@@ -68,6 +68,9 @@ func (f *Flags) UpdateKube(file string) error {
 		}
 		imgRef := parseImageReference(imageStr)
 		bareDigest := hasBareDigestNoTag(imageStr)
+		if bareDigest {
+			imgRef.CommentTag = commentTagFor(string(content), imageStr)
+		}
 		digest, err := f.getImageDigest(&imgRef)
 		if err != nil {
 			log.Warn().Err(err).Str("image", imageStr).Msg("failed to get digest, skipping")
@@ -82,17 +85,7 @@ func (f *Flags) UpdateKube(file string) error {
 
 		// For already-SHA-pinned images: replace only the digest, preserving
 		// any existing # tag comment. For fresh images: write full # tag annotation.
-		if at := strings.Index(imageStr, "@sha256:"); at >= 0 {
-			newRef := retagPrefix(imageStr[:at], imgRef) + "@" + digest
-			if bareDigest && imgRef.Tag != "" {
-				// Already fully pinned by digest — the digest itself is unchanged
-				// above; this only attaches a "# tag" readability annotation.
-				newRef += " # " + imgRef.Tag
-			}
-			replacement = strings.ReplaceAll(replacement, imageStr, newRef)
-		} else {
-			replacement = replaceWithComment(replacement, imageStr, formatImageWithDigest(imgRef, digest))
-		}
+		replacement = rewritePinnedImage(replacement, imageStr, imgRef, digest, bareDigest)
 	}
 
 	f.printDiff(file, string(content), replacement)
@@ -249,6 +242,9 @@ func (f *Flags) UpdateCompose(file string) error {
 	for _, imageStr := range images {
 		imgRef := parseImageReference(imageStr)
 		bareDigest := hasBareDigestNoTag(imageStr)
+		if bareDigest {
+			imgRef.CommentTag = commentTagFor(string(content), imageStr)
+		}
 		digest, err := f.getImageDigest(&imgRef)
 		if err != nil {
 			log.Warn().Err(err).Str("image", imageStr).Msg("failed to get digest, skipping")
@@ -258,15 +254,7 @@ func (f *Flags) UpdateCompose(file string) error {
 			log.Warn().Msgf("SUSPICIOUS: %s — digest changed from %s to %s with the same tag. "+
 				"Verify before accepting.", imageStr, cur, digest)
 		}
-		if at := strings.Index(imageStr, "@sha256:"); at >= 0 {
-			newRef := retagPrefix(imageStr[:at], imgRef) + "@" + digest
-			if bareDigest && imgRef.Tag != "" {
-				newRef += " # " + imgRef.Tag
-			}
-			replacement = strings.ReplaceAll(replacement, imageStr, newRef)
-		} else {
-			replacement = replaceWithComment(replacement, imageStr, formatImageWithDigest(imgRef, digest))
-		}
+		replacement = rewritePinnedImage(replacement, imageStr, imgRef, digest, bareDigest)
 	}
 
 	f.printDiff(file, string(content), replacement)

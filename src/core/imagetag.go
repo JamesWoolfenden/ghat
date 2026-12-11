@@ -130,3 +130,42 @@ func (f *Flags) upgradeImageTag(ref ImageReference) string {
 		return imageCreatedFunc(ref, tag)
 	})
 }
+
+// commentTagFor returns the version tag in the "# tag" comment that follows
+// imageStr in content, or "" when there is no comment or it is not a version
+// (a note such as "# pinned by security" is never read as a tag).
+func commentTagFor(content, imageStr string) string {
+	re := regexp.MustCompile(regexp.QuoteMeta(imageStr) + `[ \t]+#[ \t]*(\S+)`)
+	m := re.FindStringSubmatch(content)
+	if m == nil {
+		return ""
+	}
+	if _, ok := parseImageTag(m[1]); !ok {
+		return ""
+	}
+	return m[1]
+}
+
+// rewritePinnedImage rewrites one image reference in text after its digest was
+// resolved. It is shared by every pinner that edits YAML.
+//   - A digest-only pin whose newer release was found: the digest and the
+//     "# tag" comment are replaced together, and the old comment goes with them.
+//   - Any other image already carrying "@sha256:": only the digest is replaced,
+//     keeping the text before it (with its tag swapped if it was upgraded).
+//   - A fresh image: written as repo@digest # tag.
+func rewritePinnedImage(text, imageStr string, ref ImageReference, digest string, bareDigest bool) string {
+	if bareDigest && ref.UpgradedFrom != "" {
+		return replaceWithComment(text, imageStr, formatImageWithDigest(ref, digest))
+	}
+	if at := strings.Index(imageStr, "@sha256:"); at >= 0 {
+		newRef := retagPrefix(imageStr[:at], ref) + "@" + digest
+		if bareDigest && ref.Tag != "" && ref.CommentTag == "" {
+			// Already fully pinned by digest: the digest is unchanged above, this
+			// only attaches a "# tag" readability annotation. When the line already
+			// carries one it is left alone, or every run would add another.
+			newRef += " # " + ref.Tag
+		}
+		return strings.ReplaceAll(text, imageStr, newRef)
+	}
+	return replaceWithComment(text, imageStr, formatImageWithDigest(ref, digest))
+}

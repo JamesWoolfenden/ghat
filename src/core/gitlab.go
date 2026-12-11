@@ -83,6 +83,11 @@ type ImageReference struct {
 	// Fixed means the tag must not change: it came from a variable, so the text
 	// written back would no longer match the image that was resolved.
 	Fixed bool
+	// CommentTag is the tag a "# tag" comment gives an image pinned as
+	// repo@sha256:... with no tag in its text. Callers set it so getImageDigest
+	// can tell whether a newer release exists; it never changes the pinned digest
+	// when none does.
+	CommentTag string
 	// UpgradedFrom is the tag written in the source when getImageDigest moved the
 	// reference to a newer one, so callers can rewrite the tag in place.
 	UpgradedFrom string
@@ -150,6 +155,9 @@ func (f *Flags) UpdateGitlab() error {
 		// Parse the image reference
 		imgRef := parseImageReference(imageStr)
 		bareDigest := hasBareDigestNoTag(imageStr)
+		if bareDigest {
+			imgRef.CommentTag = commentTagFor(string(project), imageStr)
+		}
 		log.Info().Str("image", imageStr).Msg("Processing image")
 
 		// Get the digest for the image
@@ -172,17 +180,7 @@ func (f *Flags) UpdateGitlab() error {
 			Str("new", newImageRef).
 			Msg("Image update")
 
-		if at := strings.Index(imageStr, "@sha256:"); at >= 0 {
-			newRef := retagPrefix(imageStr[:at], imgRef) + "@" + digest
-			if bareDigest && imgRef.Tag != "" {
-				// Already fully pinned by digest — the digest itself is unchanged
-				// above; this only attaches a "# tag" readability annotation.
-				newRef += " # " + imgRef.Tag
-			}
-			replacement = strings.ReplaceAll(replacement, imageStr, newRef)
-		} else {
-			replacement = replaceWithComment(replacement, imageStr, newImageRef)
-		}
+		replacement = rewritePinnedImage(replacement, imageStr, imgRef, digest, bareDigest)
 	}
 
 	f.printDiff(projectFile, string(project), replacement)
@@ -366,10 +364,20 @@ func (f *Flags) getImageDigest(ref *ImageReference) (string, error) {
 	}
 
 	// An explicit tag moves to the newest release in its stream, like an Action
-	// does, unless --pin-only; --stable applies to the move.
-	if next := f.upgradeImageTag(*ref); next != ref.Tag {
-		log.Info().Str("image", ref.Repository).Str("from", ref.Tag).Str("to", next).Msg("upgrading image tag")
-		ref.UpgradedFrom, ref.Tag = ref.Tag, next
+	// does, unless --pin-only; --stable applies to the move. A digest-only pin
+	// (repo@sha256:... # tag) has its tag in the comment: that tag says which
+	// stream to follow, but the pin itself stays put unless a newer release exists.
+	current := ref.Tag
+	if current == "" && ref.Digest != "" {
+		current = ref.CommentTag
+	}
+	if current != "" {
+		probe := *ref
+		probe.Tag = current
+		if next := f.upgradeImageTag(probe); next != current {
+			log.Info().Str("image", ref.Repository).Str("from", current).Str("to", next).Msg("upgrading image tag")
+			ref.UpgradedFrom, ref.Tag = current, next
+		}
 	}
 
 	var imageStr string
