@@ -26,7 +26,8 @@ ghat swot -d . --stable 14   # pin actions, but only to releases at least 14 day
 Renovate and Dependabot are good at keeping dependencies up to date through pull requests. Ghat is for making what you already have immutable, wherever you run it:
 
 - **Terraform modules pinned to a commit.** A registry `version = "0.3.12"` is a pointer the publisher can move. Ghat rewrites it as a `git::` source pinned to a commit SHA, and pins providers to exact versions ([example](#terraform-modules)).
-- **Moved-tag detection.** If a tag you already pinned now points to a different commit, ghat warns you. That is how the tj-actions/changed-files compromise worked ([details](#tag-mutation-detection)).
+- **Moved-tag detection.** If a tag you already pinned now points to a different commit, ghat keeps your existing pin and fails. That is how the tj-actions/changed-files compromise worked ([details](#tag-mutation-detection)).
+- **A read-only guardrail.** [`ghat check`](#check) verifies every pin (unpinned refs, moved tags, imposter commits, cooldown, advisories) and exits non-zero, with `--json` and SARIF output, for CI, pre-commit or an AI coding agent. [`ghat org --check`](#org) watches a whole estate.
 - **A release cooldown with no bot.** `--stable N` only accepts releases that are at least N days old, across Actions, Terraform modules and providers, pre-commit hooks, submodules and images, and it works the same in a local run, a pre-commit hook or CI. A known security advisory on your pinned version lifts the cooldown so the fix is not delayed.
 - **More than GitHub Actions.** It also covers GitLab CI images, Kubernetes manifests, Dockerfiles and pre-commit hooks, from one command.
 - **Runs anywhere.** Use it locally, as a pre-commit hook, as a GitHub Action, or across a whole org in one go with [`ghat org`](#org).
@@ -163,8 +164,10 @@ build-job:
     - [sweep](#sweep)
     - [harden](#harden)
     - [audit](#audit)
+    - [check](#check)
     - [org](#org)
     - [pre-commit](#pre-commit)
+  - [JSON output](#json-output)
   - [Running alongside Renovate](#running-alongside-renovate)
 
 <!--toc:end-->
@@ -250,17 +253,15 @@ jobs:
           branch: ghat/pin
 ```
 
-Or fail a PR that introduces unpinned refs:
+Or fail a PR that introduces unpinned refs or a moved tag (see [check](#check) for SARIF upload):
 
 ```yaml
 - uses: JamesWoolfenden/ghat@v0
   with:
-    verb: swot
-    directory: .github/workflows
-    dryrun: true
+    verb: check
 ```
 
-Inputs: `verb` (default `sweep`), `directory` (default `.`), `file`, `exclude`, `stable` (release cooldown in days, as `--stable`; ignored by `audit` and `harden`), `dryrun`, `github_token` (default `${{ github.token }}`).
+Inputs: `verb` (default `sweep`), `directory` (default `.`), `file`, `exclude`, `stable` (release cooldown in days, as `--stable`; ignored by `audit` and `harden`), `dryrun`, `github_token` (default `${{ github.token }}`), and for `check`: `sarif` (write a SARIF report to this path), `fail_on` (default `error`), `offline`.
 
 ## Usage
 
@@ -338,14 +339,17 @@ $ghat swot -d . --exclude '^tests/fixtures/'
 
 #### Tag mutation detection
 
-When `swot` processes a workflow file that already has a pinned action (`action@sha # vX.Y.Z`), it checks whether the SHA GitHub now resolves for that same tag matches what was previously pinned. If the tag name is unchanged but the SHA has changed, ghat emits a warning:
+When `swot` processes a workflow file that already has a pinned action (`action@sha # vX.Y.Z`), it checks whether the SHA GitHub now resolves for that same tag matches what was previously pinned. `dock`, `kube`, `stun` and `sweep` do the same for image digests. If the tag name is unchanged but the SHA or digest has changed, ghat **keeps the existing pin**, writes the file's other changes and exits non-zero:
 
 ```text
-WARN  SUSPICIOUS: actions/checkout@v4.2.2 — SHA changed from abc123... to def456... with the same tag.
-      The tag may have been moved to a different commit. Verify this is intentional before accepting.
+WARN  SUSPICIOUS: actions/checkout@v4.2.2 — pinned abc123... now resolves to def456... with the same tag (new commit: UNSIGNED).
+      The tag may have been moved. Verify before accepting.
+WARN  kept existing pin ref=actions/checkout@v4.2.2
 ```
 
-This is a sign that a repository maintainer (or attacker) has rewritten a published tag to point to a different commit — the pattern behind supply chain attacks like those reported via Dependabot. The warning includes the new commit's signature status (`signed, verified` / `signed, unverified — <reason>` / `UNSIGNED`) to help triage. **Do not accept the update without reviewing the new commit.**
+This is a sign that a repository maintainer (or attacker) has rewritten a published tag to point to a different commit — the pattern behind the tj-actions/changed-files compromise. The warning includes the new commit's signature status (`signed, verified` / `signed, unverified — <reason>` / `UNSIGNED`) to help triage. Review the new commit; if the move is legitimate, rerun with `--accept-moved-tags` to write the new pin. `ghat org` reports moved tags per repo, still opens the PR for the other pins, and fails the run.
+
+[`ghat check`](#check) reports the same thing as a `moved-tag` finding without writing anything, and also catches a moved tag when no newer release exists.
 
 ## Substitutions
 
@@ -704,6 +708,90 @@ ghat audit -d . --registry artifactory.example.com
 
 Any `RISK` makes the command exit non-zero. `yarn.lock`, `pnpm-lock.yaml`, `uv.lock` and a `--base <ref>` diff mode are not covered yet.
 
+### check
+
+`ghat check` is read-only. It verifies every pin in a directory or file and exits non-zero when it finds a problem, so it can be a required status check, a pre-commit hook or a guardrail for an AI coding agent. It never writes.
+
+```shell
+ghat check -d .                      # online checks, table output
+ghat check -d . --offline            # static checks only, no network requests
+ghat check -d . --stable 7           # also flag pins committed in the last 7 days
+ghat check -d . --sarif > ghat.sarif # SARIF 2.1.0 for code scanning
+ghat --json check -d .               # one JSON report on stdout
+```
+
+It reads GitHub workflows and composite actions, pre-commit configs, Dockerfiles, GitLab CI, Kubernetes manifests, Compose files and Terraform modules. Vendored directories (`node_modules`, `vendor`, virtualenvs) are skipped, and `# ghat:suppress` is honoured.
+
+| check | severity | needs network | what it means |
+| --- | --- | --- | --- |
+| `unpinned` | error | no | a tag, branch, registry version or missing ref that the publisher can move |
+| `short-sha` | error | no | an abbreviated commit SHA, which is cheap to collide |
+| `no-tag-comment` | warning | no | a SHA pin with no `# tag` comment, so neither a reviewer nor ghat can tell what it is |
+| `moved-tag` | error | yes | the tag in the pin's comment now resolves to a different commit or digest |
+| `tag-missing` | error | yes | the tag in the pin's comment no longer exists upstream |
+| `not-upstream` | error | yes | the pinned commit is not in the upstream repository's history (an imposter commit from a fork) |
+| `too-fresh` | warning | yes | the pinned commit is newer than `--stable N` days |
+| `known-advisory` | error | yes | OSV has an advisory against the pinned version |
+| `lookup-failed` | note | yes | an online check could not complete; it never fails the run on its own |
+
+`--fail-on error|warning|note` sets the lowest severity that fails the run (default `error`). Exit codes: `0` clean, `1` findings at or above `--fail-on`, `2` the check itself could not run.
+
+#### In CI, with code scanning
+
+```yaml
+permissions:
+  contents: read
+  security-events: write
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: JamesWoolfenden/ghat@v0
+        with:
+          verb: check
+          sarif: ghat.sarif
+      - uses: github/codeql-action/upload-sarif@v4
+        if: always()
+        with:
+          sarif_file: ghat.sarif
+```
+
+#### As a guardrail for Claude Code
+
+A `PostToolUse` hook runs the fast offline checks on every file Claude edits. Exit code 2 sends ghat's findings back to Claude so it fixes the pin before moving on. In `.claude/settings.json`:
+
+```json
+{
+  "hooks": {
+    "PostToolUse": [
+      {
+        "matcher": "Edit|Write",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "f=$(jq -r '.tool_input.file_path // empty'); [ -z \"$f\" ] && exit 0; ghat --quiet check --offline -f \"$f\" >&2 || exit 2"
+          }
+        ]
+      }
+    ]
+  }
+}
+```
+
+Files ghat doesn't read give no findings, so the hook is silent for everything else.
+
+#### From Go
+
+The same checks are a library call, for tools such as holden. Static checks make no requests; set `Online` to add the network checks:
+
+```go
+findings := core.VerifyPins(".github/workflows/ci.yml", content, core.VerifyOptions{Online: false})
+```
+
+Use `core.NewVerifier(opts).Verify(...)` to share lookups across many files.
+
 ### org
 
 Runs `sweep` against every non-fork repo owned by a user, organisation, or GitLab group, and optionally opens a PR/MR with the pinning changes. Use this to roll out SHA-pinning across an entire estate in one shot.
@@ -729,6 +817,74 @@ Each repo is shallow-cloned to a temp dir, swept, and (with `--pr`) pushed to `-
 
 The summary also reports **gaps**: version-pinned installs ghat doesn't yet rewrite (e.g. `go install …@v1.2.3`, `pip install foo==1.0`, `curl …/releases/download/…`) so you can see what's left to lock down by hand.
 
+#### Watching an estate with `--check`
+
+`ghat org --check` runs [`ghat check`](#check) on every repo instead of pinning. It only reads: nothing is committed, pushed or opened. Lookups are shared across repos, each repo's `.ghat.yml` trusted registries apply, and findings carry repo-relative paths. It exits `1` when any repo has a finding at or above `--fail-on` and `2` when a repo could not be checked.
+
+```shell
+ghat org --check --owner my-org                  # table per repo
+ghat --json org --check --owner my-org > report.json
+```
+
+Run it on a schedule to hear about a moved tag in any repo, not only the one you happen to be working in. Wire the failure to whatever notifies you:
+
+```yaml
+name: ghat-watch
+on:
+  schedule:
+    - cron: 17 5 * * *
+permissions:
+  contents: read
+jobs:
+  watch:
+    runs-on: ubuntu-latest
+    steps:
+      - run: go install github.com/jameswoolfenden/ghat@latest
+      - run: ghat --json org --check --owner my-org > ghat-watch.json
+        env:
+          GITHUB_TOKEN: ${{ secrets.GHAT_READ_TOKEN }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ghat-watch
+          path: ghat-watch.json
+```
+
+## JSON output
+
+Every command takes the global `--json` flag and then writes exactly one JSON document on stdout, so scripts and AI agents can read the result without scraping logs:
+
+```shell
+ghat --json sweep -d . --dry-run
+```
+
+```json
+{
+  "tool": "ghat",
+  "version": "0.1.61",
+  "command": "sweep",
+  "findings": [],
+  "changes": [
+    {
+      "file": ".github/workflows/ci.yml",
+      "line": 8,
+      "before": "      - uses: actions/checkout@v4",
+      "after": "      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1"
+    }
+  ],
+  "warnings": [],
+  "errors": []
+}
+```
+
+- `findings` come from `check` (see [check](#check) for the fields).
+- `changes` are the lines a pinner rewrote, or would rewrite with `--dry-run`.
+- `warnings` are the warning and error log lines, with their fields, e.g. `kept existing pin [ref=actions/checkout@v4.2.2]`.
+- `errors` holds the failure, if any. The exit code is unchanged by `--json`, and the report is still written when the run fails.
+- `org` adds `repos` (one entry per repository) and `audit` adds `audit` (dependencies, local unpinned installs and dependency sources).
+
+The banner and console log go to stderr, so stdout is only the report. Add `--quiet` to drop the console log too.
+
 ## Running alongside Renovate
 
 Renovate and ghat both write to the same lines: action SHAs, image digests, pre-commit `rev`s and Terraform versions. They can share a repo, but only if each one has its own job. Otherwise they undo each other's work or let a change through that the other would have stopped.
@@ -740,7 +896,7 @@ Renovate and ghat both write to the same lines: action SHAs, image digests, pre-
 
 **What clashes:**
 
-- **Moved tags.** Renovate follows the tag in the comment. If `v4.2.2` is moved to a different commit, Renovate opens a digest update PR for the same version and doesn't warn you. That is the change ghat's [tag mutation detection](#tag-mutation-detection) flags. Don't automerge digest-only updates, and check any digest PR against ghat's warning before merging:
+- **Moved tags.** Renovate follows the tag in the comment. If `v4.2.2` is moved to a different commit, Renovate opens a digest update PR for the same version and doesn't warn you. ghat keeps the old pin and fails ([tag mutation detection](#tag-mutation-detection)). Run `ghat check` as a required check so a Renovate digest PR for a moved tag fails with `moved-tag`, and don't automerge digest-only updates:
 
   ```json
   {
@@ -754,7 +910,7 @@ Renovate and ghat both write to the same lines: action SHAs, image digests, pre-
 - **Cooldowns.** `--stable N` and Renovate's [`minimumReleaseAge`](https://docs.renovatebot.com/configuration-options/#minimumreleaseage) do the same job. Set them to the same number of days. If they differ, one tool proposes a release the other rejects, and the next `ghat sweep` can rewrite what Renovate just merged. ghat lifts its cooldown when OSV has an advisory against the pinned version, and Renovate's `vulnerabilityAlerts` handling uses rules of its own, so a security fix can still land from one tool before the other.
 - **`actions.lock`.** If a repo has `.github/workflows/actions.lock`, Renovate runs `gh actions-lock`, which turns SHA-pinned `uses:` lines back into plain tags and records the SHAs in the lock file. ghat then pins them again on its next run. Use either the lock file or inline pins, not both.
 
-**A split that works:** ghat runs as a [pre-commit hook](#pre-commit) or CI check and owns pinning and tag-mutation detection. Renovate owns version bumps, with `minimumReleaseAge` set to ghat's `--stable` value and digest-only updates reviewed by a person.
+**A split that works:** ghat owns pinning and moved-tag detection, with `ghat check` as a required check. Renovate owns version bumps, with `minimumReleaseAge` set to ghat's `--stable` value and digest-only updates reviewed by a person.
 
 ## Help
 

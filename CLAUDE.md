@@ -63,6 +63,32 @@ Tests live in `src/core/analysis_test.go`. Run with:
 go test ./src/core/ -run "^TestIsSHAPinnedRef$|^TestAnalyzeWorkflow"
 ```
 
+## Pin verification API (`src/core/verify.go`)
+
+`VerifyPins(filename, content, VerifyOptions) []PinFinding` (and `NewVerifier(opts).Verify`, which
+shares lookups across files and is safe for concurrent use) is the engine behind `ghat check` and
+`ghat org --check`, and the opt-in online API for holden.
+
+- Static checks (`Online: false`) make **no network requests** - keep it that way; holden's default
+  scan is offline. Tests use `noNetwork(t)` to assert it.
+- Online checks: `moved-tag`, `tag-missing`, `not-upstream`, `too-fresh`, `known-advisory`. A failed
+  lookup is a `lookup-failed` note, never an error.
+- A pin may be an annotated tag's own object SHA; `tagMatchesPin` accepts it (seen in the wild).
+- Check ids, severities and kinds are exported constants; `PinChecks` describes each (SARIF rules).
+
+## Moved tags in the writers
+
+Every `isTagMutation` site calls `Flags.keepMovedTag`: unless `AcceptMovedTags`, the old pin is kept
+and the action returns a `*MovedTagsError` (non-zero exit). `org` treats a sweep whose only failure
+is moved tags as a success for that repo and reports `MovedTags`.
+
+## `--json`
+
+`main.go` sets `jsonReport` in `Before`; each command sets `myFlags.Report = jsonReport`. Writers
+record changes in `printDiff` (`src/core/diff.go`) - the single choke point every writer calls - so
+nothing that prints to stdout may bypass it when `f.Report != nil`. Warn/error log lines are teed
+into the report by `Report.LogWriter`. `finish` writes the report, then exits with the command's code.
+
 ## Key internals consumed by the analysis API
 
 All of these are unexported package-level symbols in `src/core/`:
