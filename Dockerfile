@@ -1,7 +1,7 @@
 # holden:ignore:HLD_DF_003 this image is ghat's Docker container action (action.yml
 # runs.using: docker). GitHub requires container actions to run as the default
 # root user, or they cannot write to GITHUB_WORKSPACE, which ghat edits in place.
-FROM golang:1.26.12-alpine@sha256:e48d0fb2a2d1aa6959b08cc4424ac6ec0f166af3812b6beec13b56dfc401c674 AS build
+FROM golang:1.27.5-alpine@sha256:116c17d8c68fa18fe4d06e6701246279c4640780f2b45d91282fa33b3bc8e3b1 AS build
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
@@ -11,7 +11,7 @@ COPY src/ ./src/
 ARG VERSION=dev
 RUN CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X github.com/jameswoolfenden/ghat/src/version.Version=${VERSION}" -o /out/ghat .
 
-FROM alpine:3.22@sha256:310c62b5e7ca5b08167e4384c68db0fd2905dd9c7493756d356e893909057601
+FROM alpine:3.22@sha256:49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34734e898f
 # holden:ignore:HLD_DF_021 the base image is digest-pinned; Alpine only keeps the
 # latest build of each package in a release branch, so exact apk pins break the
 # build on every security update instead of picking it up.
