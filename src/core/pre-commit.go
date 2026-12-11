@@ -149,6 +149,7 @@ func (f *Flags) UpdateHooks() error {
 	// caller's git credential helpers — so self-hosted GitLab / Gitea /
 	// Bitbucket just work if `git clone` would.
 	pins := map[string]revPin{}
+	frozenTags := preCommitPinTags(data) // sha -> "# frozen: vX" tag
 
 	for _, item := range m.Repos {
 		if !strings.Contains(item.Repo, "://") {
@@ -165,7 +166,7 @@ func (f *Flags) UpdateHooks() error {
 		}
 
 		// A known advisory on the current rev lifts the --stable cooldown.
-		days := hookDays(item.Repo, item.Rev, f.GitHubToken, f.Days)
+		days := preCommitDays(item.Repo, item.Rev, frozenTags[item.Rev], f.GitHubToken, f.Days)
 
 		if strings.HasPrefix(repoURL, GitHubPrefix) {
 			// pre-commit accepts `https://github.com/org/repo.git` but the
