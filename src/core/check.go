@@ -139,42 +139,6 @@ func WriteFindingsTable(w io.Writer, findings []PinFinding) error {
 	return err
 }
 
-// Report is the JSON envelope every command writes with --json.
-type Report struct {
-	Tool     string       `json:"tool"`
-	Version  string       `json:"version"`
-	Command  string       `json:"command"`
-	Findings []PinFinding `json:"findings"`
-	Changes  []Change     `json:"changes"`
-	Warnings []string     `json:"warnings"`
-	Errors   []string     `json:"errors"`
-}
-
-// Change is one rewritten line in one file.
-type Change struct {
-	File   string `json:"file"`
-	Line   int    `json:"line"`
-	Before string `json:"before"`
-	After  string `json:"after"`
-}
-
-// NewReport returns an empty report for command, with non-nil slices so the
-// JSON always has every key.
-func NewReport(command string) *Report {
-	return &Report{
-		Tool: "ghat", Version: version.Version, Command: command,
-		Findings: []PinFinding{}, Changes: []Change{}, Warnings: []string{}, Errors: []string{},
-	}
-}
-
-// WriteJSON writes r as indented JSON.
-func (r *Report) WriteJSON(w io.Writer) error {
-	enc := json.NewEncoder(w)
-	enc.SetIndent("", "  ")
-	enc.SetEscapeHTML(false)
-	return enc.Encode(r)
-}
-
 // WriteSARIF writes findings as a SARIF 2.1.0 log, one rule per check id, for
 // upload to GitHub code scanning.
 func WriteSARIF(w io.Writer, findings []PinFinding) error {

@@ -96,7 +96,7 @@ func (f *Flags) Audit() error {
 	}
 
 	local := f.scanLocalRunInstalls()
-	if len(local) > 0 {
+	if len(local) > 0 && f.Report == nil {
 		fmt.Printf("local unpinned installs (%d):\n", len(local))
 		for _, l := range local {
 			fmt.Printf("  %s\n", l)
@@ -106,13 +106,15 @@ func (f *Flags) Audit() error {
 
 	srcFindings := f.scanDependencySources()
 	srcRisk := 0
-	if len(srcFindings) > 0 {
+	for _, s := range srcFindings {
+		if s.Risk {
+			srcRisk++
+		}
+	}
+	if len(srcFindings) > 0 && f.Report == nil {
 		fmt.Printf("dependency sources (%d):\n", len(srcFindings))
 		for _, s := range srcFindings {
 			fmt.Printf("  %s\n", s)
-			if s.Risk {
-				srcRisk++
-			}
 		}
 		fmt.Println()
 	}
@@ -171,7 +173,12 @@ func (f *Flags) Audit() error {
 	}
 
 	var problems []error
-	if err := reportAudit(results); err != nil {
+	if f.Report != nil {
+		f.Report.Audit = auditReport(results, local, srcFindings)
+		if err := auditVerdict(results); err != nil {
+			problems = append(problems, err)
+		}
+	} else if err := reportAudit(results); err != nil {
 		problems = append(problems, err)
 	}
 	if len(local) > 0 {
@@ -704,4 +711,41 @@ func githubOwnerRepo(s string) (string, string, bool) {
 		return "", "", false
 	}
 	return m[1], strings.TrimSuffix(m[2], ".git"), true
+}
+
+// auditVerdict is reportAudit's exit decision without the printing.
+func auditVerdict(results []auditResult) error {
+	var risk, stale int
+	for _, r := range results {
+		switch {
+		case r.skipped != "":
+		case r.bucket == "RISK":
+			risk++
+		case r.bucket == "STALE":
+			stale++
+		}
+	}
+	if risk > 0 {
+		return fmt.Errorf("%d RISK, %d STALE", risk, stale)
+	}
+	return nil
+}
+
+// auditReport converts audit results for --json.
+func auditReport(results []auditResult, local []string, sources []sourceFinding) *AuditReport {
+	out := &AuditReport{Dependencies: []AuditEntry{}, LocalInstalls: []string{}, Sources: []string{}}
+	out.LocalInstalls = append(out.LocalInstalls, local...)
+	for _, s := range sources {
+		out.Sources = append(out.Sources, s.String())
+	}
+	outcome := map[checkOutcome]string{checkPass: "pass", checkFail: "fail", checkSkip: "skip"}
+	for _, r := range results {
+		e := AuditEntry{Source: r.source, Label: r.label, Repo: r.repo, Bucket: r.bucket, Skipped: r.skipped, Unpinned: r.unpinned}
+		e.Pass, e.Total = score(r.checks)
+		for _, c := range r.checks {
+			e.Checks = append(e.Checks, AuditCheck{Name: c.name, Outcome: outcome[c.outcome], Detail: c.detail})
+		}
+		out.Dependencies = append(out.Dependencies, e)
+	}
+	return out
 }

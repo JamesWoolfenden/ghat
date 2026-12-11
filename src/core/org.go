@@ -1,6 +1,7 @@
 package core
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/url"
@@ -36,14 +37,27 @@ type OrgFlags struct {
 }
 
 type RepoResult struct {
-	Repo   string
-	Status string // "pinned", "already-pinned", "pr-open", "error"
-	PRUrl  string
-	Error  error
-	Gaps   []string
+	Repo   string   `json:"repo"`
+	Status string   `json:"status"` // "pinned", "already-pinned", "pr-open", "error"
+	PRUrl  string   `json:"pr_url,omitempty"`
+	Error  error    `json:"-"`
+	Gaps   []string `json:"gaps,omitempty"`
 	// MovedTags are pinned tags that now resolve elsewhere; their old pins
 	// were kept.
-	MovedTags []string
+	MovedTags []string `json:"moved_tags,omitempty"`
+}
+
+// MarshalJSON writes Error as its message.
+func (r RepoResult) MarshalJSON() ([]byte, error) {
+	type plain RepoResult
+	out := struct {
+		plain
+		Error string `json:"error,omitempty"`
+	}{plain: plain(r)}
+	if r.Error != nil {
+		out.Error = r.Error.Error()
+	}
+	return json.Marshal(out)
 }
 
 // gapPattern describes a version-pinning pattern ghat does not yet handle.

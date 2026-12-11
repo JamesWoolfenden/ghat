@@ -11,6 +11,12 @@ import (
 // When f.Silent is set (e.g. bulk org mode) diffs are suppressed and only
 // the log line is emitted so output stays readable at scale.
 func (f *Flags) printDiff(file, before, after string) {
+	if f.Report != nil {
+		if before != after {
+			f.Report.addChanges(file, before, after)
+		}
+		return
+	}
 	if before == after {
 		if !f.Silent {
 			log.Info().Str("file", file).Msg("already pinned")

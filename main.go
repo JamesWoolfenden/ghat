@@ -1,7 +1,9 @@
 package main
 
 import (
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"sort"
 	"strings"
@@ -15,6 +17,10 @@ import (
 	"github.com/urfave/cli/v2"
 	"moul.io/banner"
 )
+
+// jsonReport is the --json report: set in Before, filled by the command, and
+// written as the only stdout output when the command returns.
+var jsonReport *core.Report
 
 func main() {
 	zerolog.SetGlobalLevel(zerolog.InfoLevel)
@@ -30,8 +36,27 @@ func main() {
 				Name:  "quiet",
 				Usage: "suppress banner and log output (useful in pre-commit hooks)",
 			},
+			&cli.BoolFlag{
+				Name:  "json",
+				Usage: "write one JSON report on stdout (findings, changes, warnings, errors) instead of text",
+			},
 		},
 		Before: func(c *cli.Context) error {
+			if c.Bool("json") && c.Args().First() != "lsp" {
+				name := c.Args().First()
+				if cmd := c.App.Command(name); cmd != nil {
+					name = cmd.Name
+				}
+				jsonReport = core.NewReport(name)
+				// Warnings and errors are kept in the report with their fields;
+				// the console log still goes to stderr unless --quiet.
+				var w io.Writer = jsonReport.LogWriter()
+				if !c.Bool("quiet") {
+					w = zerolog.MultiLevelWriter(zerolog.ConsoleWriter{Out: os.Stderr}, w)
+				}
+				log.Logger = zerolog.New(w).With().Timestamp().Logger()
+				return nil
+			}
 			// The lsp subcommand speaks JSON-RPC over stdout; any banner
 			// or log output there would corrupt the stream.
 			if c.Bool("quiet") || c.Args().First() == "lsp" {
@@ -74,6 +99,7 @@ func main() {
 					myFlags.AcceptMovedTags = c.Bool("accept-moved-tags")
 					myFlags.Exclude = c.String("exclude")
 
+					myFlags.Report = jsonReport
 					return myFlags.Action("stun")
 				},
 				Flags: []cli.Flag{
@@ -115,6 +141,7 @@ func main() {
 				Action: func(c *cli.Context) error {
 					applyStable(c, &myFlags)
 
+					myFlags.Report = jsonReport
 					return myFlags.Action("swipe")
 				},
 				Flags: []cli.Flag{
@@ -171,6 +198,7 @@ func main() {
 				Action: func(c *cli.Context) error {
 					applyStable(c, &myFlags)
 
+					myFlags.Report = jsonReport
 					return myFlags.Action("sift")
 				},
 				Flags: []cli.Flag{
@@ -235,15 +263,47 @@ func main() {
 	sort.Sort(cli.CommandsByName(app.Commands))
 	rejectPositionalArgs(app.Commands)
 
-	if err := app.Run(os.Args); err != nil {
-		// --quiet (and lsp) swap in a Nop logger, which would make a failure
-		// exit 1 with no message at all; always surface the error on stderr.
-		if log.Logger.GetLevel() == zerolog.Disabled {
-			fmt.Fprintf(os.Stderr, "ghat failure: %v\n", err)
-			os.Exit(1)
+	// Exit codes are decided here, after any --json report is written.
+	app.ExitErrHandler = func(*cli.Context, error) {}
+	os.Exit(finish(app.Run(os.Args)))
+}
+
+// finish writes the --json report, reports err and returns the exit code: the
+// code of a cli.Exit error, otherwise 1 for any error and 0 for none.
+func finish(err error) int {
+	code := 0
+	msg := ""
+	if err != nil {
+		code = 1
+		var ec cli.ExitCoder
+		if errors.As(err, &ec) {
+			code = ec.ExitCode()
 		}
-		log.Fatal().Err(err).Msg("ghat failure")
+		msg = err.Error()
 	}
+
+	if jsonReport != nil {
+		jsonReport.AddError(msg)
+		if werr := jsonReport.WriteJSON(os.Stdout); werr != nil {
+			fmt.Fprintf(os.Stderr, "ghat failure: writing JSON: %v\n", werr)
+			return 2
+		}
+		if msg != "" {
+			fmt.Fprintf(os.Stderr, "ghat failure: %s\n", msg)
+		}
+		return code
+	}
+
+	if msg != "" {
+		// --quiet (and lsp) swap in a Nop logger, which would make a failure
+		// exit with no message at all; always surface the error on stderr.
+		if log.Logger.GetLevel() == zerolog.Disabled {
+			fmt.Fprintf(os.Stderr, "ghat failure: %s\n", msg)
+		} else {
+			log.Error().Err(err).Msg("ghat failure")
+		}
+	}
+	return code
 }
 
 // Add these flags to your CLI commands (swot, swipe, sift)
@@ -299,6 +359,7 @@ var hardenCmd = &cli.Command{
 	},
 	Action: func(c *cli.Context) error {
 		myFlags := core.NewFlags()
+		myFlags.Report = jsonReport
 		myFlags.Directory = c.String("directory")
 		myFlags.File = c.String("file")
 		myFlags.Exclude = c.String("exclude")
@@ -386,6 +447,7 @@ var swotCmd = &cli.Command{
 	},
 	Action: func(c *cli.Context) error {
 		myFlags := core.NewFlags()
+		myFlags.Report = jsonReport
 		myFlags.Directory = c.String("directory")
 		myFlags.File = c.String("file")
 		myFlags.Exclude = c.String("exclude")
@@ -491,6 +553,7 @@ var shakeCmd = &cli.Command{
 	},
 	Action: func(c *cli.Context) error {
 		myFlags := core.NewFlags()
+		myFlags.Report = jsonReport
 		myFlags.Directory = c.String("directory")
 		myFlags.File = c.String("file")
 		myFlags.Exclude = c.String("exclude")
@@ -608,6 +671,7 @@ var kubeCmd = &cli.Command{
 	},
 	Action: func(c *cli.Context) error {
 		myFlags := core.NewFlags()
+		myFlags.Report = jsonReport
 		myFlags.Directory = c.String("directory")
 		myFlags.File = c.String("file")
 		myFlags.Exclude = c.String("exclude")
@@ -665,6 +729,7 @@ var dockCmd = &cli.Command{
 	},
 	Action: func(c *cli.Context) error {
 		myFlags := core.NewFlags()
+		myFlags.Report = jsonReport
 		myFlags.Directory = c.String("directory")
 		myFlags.File = c.String("file")
 		myFlags.Exclude = c.String("exclude")
@@ -723,6 +788,7 @@ var subCmd = &cli.Command{
 	},
 	Action: func(c *cli.Context) error {
 		myFlags := core.NewFlags()
+		myFlags.Report = jsonReport
 		myFlags.Directory = c.String("directory")
 		myFlags.DryRun = c.Bool("dry-run")
 		myFlags.ContinueOnError = c.Bool("continue-on-error")
@@ -814,6 +880,7 @@ var sweepCmd = &cli.Command{
 	},
 	Action: func(c *cli.Context) error {
 		myFlags := core.NewFlags()
+		myFlags.Report = jsonReport
 		myFlags.Directory = c.String("directory")
 		myFlags.DryRun = c.Bool("dry-run")
 		myFlags.ContinueOnError = c.Bool("continue-on-error")
@@ -921,6 +988,7 @@ var auditCmd = &cli.Command{
 	},
 	Action: func(c *cli.Context) error {
 		myFlags := core.NewFlags()
+		myFlags.Report = jsonReport
 		myFlags.Directory = c.String("directory")
 		myFlags.Deep = c.Bool("deep")
 		myFlags.Sources = c.StringSlice("source")
@@ -963,11 +1031,12 @@ var checkCmd = &cli.Command{
 		if core.SeverityRank(failOn) == 0 {
 			return cli.Exit(fmt.Sprintf("--fail-on must be error, warning or note, not %q", failOn), 2)
 		}
-		if c.Bool("json") && c.Bool("sarif") {
+		if (c.Bool("json") || jsonReport != nil) && c.Bool("sarif") {
 			return cli.Exit("--json and --sarif are exclusive", 2)
 		}
 
 		myFlags := core.NewFlags()
+		myFlags.Report = jsonReport
 		myFlags.Directory = c.String("directory")
 		myFlags.File = c.String("file")
 		myFlags.Exclude = c.String("exclude")
@@ -985,11 +1054,12 @@ var checkCmd = &cli.Command{
 			return cli.Exit(err.Error(), 2)
 		}
 
+		if c.Bool("json") && jsonReport == nil {
+			jsonReport = core.NewReport("check")
+		}
 		switch {
-		case c.Bool("json"):
-			r := core.NewReport("check")
-			r.Findings = findings
-			err = r.WriteJSON(os.Stdout)
+		case jsonReport != nil:
+			jsonReport.AddFindings(findings...)
 		case c.Bool("sarif"):
 			err = core.WriteSARIF(os.Stdout, findings)
 		default:
@@ -1121,6 +1191,17 @@ var orgCmd = &cli.Command{
 		results, err := flags.RunBulk()
 		if err != nil {
 			return err
+		}
+		if jsonReport != nil {
+			jsonReport.Repos = results
+			moved := 0
+			for _, r := range results {
+				moved += len(r.MovedTags)
+			}
+			if moved > 0 {
+				return fmt.Errorf("%d moved tag(s) kept at their existing pin; review, then rerun with --accept-moved-tags", moved)
+			}
+			return nil
 		}
 
 		var pinned, already, prOpen, errors, moved int

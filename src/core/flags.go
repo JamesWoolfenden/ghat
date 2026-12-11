@@ -26,10 +26,12 @@ type Flags struct {
 	CacheEnabled bool
 	CacheTTL     time.Duration
 
-	Silent            bool // suppress diff output (used by org bulk mode)
-	PinOnly           bool // pin current tag to SHA without checking for upgrades
-	AcceptMovedTags   bool // write the new pin when a pinned tag has moved (default: keep the old pin and fail)
-	movedTags         []string
+	Silent          bool // suppress diff output (used by org bulk mode)
+	PinOnly         bool // pin current tag to SHA without checking for upgrades
+	AcceptMovedTags bool // write the new pin when a pinned tag has moved (default: keep the old pin and fail)
+	movedTags       []string
+	// Report, when set (--json), collects changes instead of printing diffs.
+	Report            *Report
 	Substitutions     []Substitution
 	InputUpgrades     []InputUpgrade
 	TrustedRegistries []string // image registries to skip pinning

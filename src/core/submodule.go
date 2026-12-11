@@ -172,11 +172,19 @@ func (f *Flags) UpdateSubmodules() error {
 		}
 
 		if current == latest {
-			fmt.Printf("  %-30s %s (at %s)\n", s.Path, current[:12], tag)
+			if f.Report == nil {
+				fmt.Printf("  %-30s %s (at %s)\n", s.Path, current[:12], tag)
+			}
 			continue
 		}
 
-		fmt.Printf("~ %-30s %s -> %s (%s)\n", s.Path, current[:12], latest[:12], tag)
+		if f.Report != nil {
+			f.Report.mu.Lock()
+			f.Report.Changes = append(f.Report.Changes, Change{File: displayPath(filepath.Join(dir, s.Path)), Before: current, After: latest + " # " + tag})
+			f.Report.mu.Unlock()
+		} else {
+			fmt.Printf("~ %-30s %s -> %s (%s)\n", s.Path, current[:12], latest[:12], tag)
+		}
 		changed++
 
 		if f.DryRun {
@@ -191,7 +199,7 @@ func (f *Flags) UpdateSubmodules() error {
 		}
 	}
 
-	if f.DryRun && changed > 0 {
+	if f.DryRun && changed > 0 && f.Report == nil {
 		fmt.Printf("\ndry-run: %d submodule(s) would be re-pinned\n", changed)
 	}
 	return nil
