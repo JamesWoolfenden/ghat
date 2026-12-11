@@ -129,7 +129,7 @@ func (f *Flags) latestSubmoduleSHA(url string) (sha, tag string, err error) {
 		commit := m["commit"].(map[string]any)
 		return commit["sha"].(string), m["name"].(string), nil
 	}
-	return getLatestTagViaGit(url)
+	return f.latestTagViaGit(url)
 }
 
 func (f *Flags) UpdateSubmodules() error {

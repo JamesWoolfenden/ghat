@@ -185,7 +185,7 @@ func (f *Flags) UpdateHooks() error {
 			continue
 		}
 
-		sha, tag, err := getLatestTagViaGit(repoURL)
+		sha, tag, err := f.latestTagViaGit(repoURL)
 		if err != nil {
 			log.Info().Err(err).Msgf("failed to resolve %s via git ls-remote", item.Repo)
 			continue
