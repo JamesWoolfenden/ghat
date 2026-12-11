@@ -442,6 +442,10 @@ func extractGHAContainerImages(content string) ([]string, error) {
 		if !ok {
 			continue
 		}
+		// jobs.<id>.container: image (the short form)
+		if img, ok := jobMap["container"].(string); ok && img != "" && !strings.HasPrefix(img, "$") {
+			images = append(images, img)
+		}
 		// jobs.<id>.container.image
 		if container, ok := jobMap["container"].(map[string]interface{}); ok {
 			if img, ok := container["image"].(string); ok && img != "" && !strings.HasPrefix(img, "$") {
