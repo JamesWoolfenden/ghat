@@ -75,6 +75,7 @@ func (f *Flags) UpdateProvider(file string) error {
 
 	root := inFile.Body()
 	modified := false
+	locked := lockedProviderVersions(filepath.Join(filepath.Dir(file), ".terraform.lock.hcl"))
 
 	// Find terraform blocks
 	for _, block := range root.Blocks() {
@@ -92,7 +93,7 @@ func (f *Flags) UpdateProvider(file string) error {
 						}
 
 						// Get latest version
-						latestVersion, err := f.providerLatest(provider.Namespace, provider.Type, provider.CurrentVersion)
+						latestVersion, err := f.providerLatest(provider.Namespace, provider.Type, installedProviderVersion(locked, provider))
 						if err != nil {
 							log.Warn().Err(err).
 								Str("provider", provider.Source).
@@ -292,6 +293,17 @@ func getLatestProviderVersion(namespace, providerType string) (string, error) {
 }
 
 // shouldUpdateProvider determines if a provider should be updated
+// installedProviderVersion is the version of a provider that is actually in
+// use: the one .terraform.lock.hcl records when there is one, otherwise whatever
+// the file pins. A constraint such as "~> 5.0" names no version on its own, so
+// the lock file is what lets an advisory on the installed version be found.
+func installedProviderVersion(locked map[string]string, p *ProviderInfo) string {
+	if v := locked[p.Namespace+"/"+p.Type]; v != "" {
+		return v
+	}
+	return p.CurrentVersion
+}
+
 func shouldUpdateProvider(provider *ProviderInfo) bool {
 	if provider.CurrentVersion == "" {
 		return true

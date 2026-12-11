@@ -649,3 +649,71 @@ func TestCollectTerraformDepsUsesLockFile(t *testing.T) {
 		t.Errorf("a constraint with no lock entry names no version, got %v", versions)
 	}
 }
+
+func TestInstalledProviderVersion(t *testing.T) {
+	p := &ProviderInfo{Namespace: "hashicorp", Type: "aws", CurrentVersion: "~> 5.0"}
+	if got := installedProviderVersion(map[string]string{"hashicorp/aws": "5.31.0"}, p); got != "5.31.0" {
+		t.Fatalf("the lock file wins, got %q", got)
+	}
+	if got := installedProviderVersion(map[string]string{"hashicorp/random": "3.6.0"}, p); got != "~> 5.0" {
+		t.Fatalf("no lock entry falls back to the file's own version, got %q", got)
+	}
+	if got := installedProviderVersion(nil, p); got != "~> 5.0" {
+		t.Fatalf("no lock file falls back to the file's own version, got %q", got)
+	}
+}
+
+func TestUpdateProviderUsesLockFileForAdvisoryBypass(t *testing.T) {
+	day := func(n int) string {
+		return time.Now().Add(-time.Duration(n) * 24 * time.Hour).UTC().Format(time.RFC3339)
+	}
+	fakeGitHub(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/query":
+			var q struct{ Version string }
+			_ = json.NewDecoder(r.Body).Decode(&q)
+			if q.Version == "5.0.0" { // only the locked version is affected
+				_, _ = w.Write([]byte(`{"vulns":[{"id":"GO-2026-0010"}]}`))
+				return
+			}
+			_, _ = w.Write([]byte(`{}`))
+		case "/v2/providers/hashicorp/aws":
+			_, _ = fmt.Fprintf(w, `{"included":[
+			 {"attributes":{"version":"5.0.0","published-at":%q}},
+			 {"attributes":{"version":"5.1.0","published-at":%q}},
+			 {"attributes":{"version":"5.2.0","published-at":%q}}]}`, day(90), day(10), day(1))
+		case "/v1/providers/hashicorp/aws/versions":
+			_, _ = w.Write([]byte(`{"versions":[{"version":"5.0.0"},{"version":"5.1.0"},{"version":"5.2.0"}]}`))
+		default:
+			http.NotFound(w, r)
+		}
+	})
+	const tf = "terraform {\n  required_providers {\n    aws = {\n      source  = \"hashicorp/aws\"\n      version = \"~> 5.0\"\n    }\n  }\n}\n"
+	lock := "provider \"registry.terraform.io/hashicorp/aws\" {\n  version     = \"5.0.0\"\n  constraints = \"~> 5.0\"\n}\n"
+	week := uint(7)
+
+	run := func(withLock bool) string {
+		dir := t.TempDir()
+		file := filepath.Join(dir, "main.tf")
+		if err := os.WriteFile(file, []byte(tf), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if withLock {
+			if err := os.WriteFile(filepath.Join(dir, ".terraform.lock.hcl"), []byte(lock), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := (&Flags{Days: &week}).UpdateProvider(file); err != nil {
+			t.Fatal(err)
+		}
+		out, _ := os.ReadFile(file)
+		return string(out)
+	}
+
+	if out := run(true); !strings.Contains(out, `"5.2.0"`) {
+		t.Fatalf("an advisory on the locked 5.0.0 must lift the cooldown and take 5.2.0:\n%s", out)
+	}
+	if out := run(false); !strings.Contains(out, `"5.1.0"`) {
+		t.Fatalf("with no lock file the constraint names no version, so the cooldown holds (5.1.0):\n%s", out)
+	}
+}
