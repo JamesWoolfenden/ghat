@@ -22,10 +22,25 @@ func actionAdvisories(action, ref string) ([]string, error) {
 		return nil, nil
 	}
 
-	payload, err := json.Marshal(map[string]any{
+	return osvQuery(map[string]any{
 		"version": version,
 		"package": map[string]string{"name": ownerRepo(action), "ecosystem": "GitHub Actions"},
 	})
+}
+
+// commitAdvisories asks OSV which advisories affect a git commit. OSV matches
+// commits against the affected ranges of advisories for the repositories that
+// carry them, which suits pre-commit hooks: they have no package ecosystem.
+func commitAdvisories(sha string) ([]string, error) {
+	if !commitHashRe.MatchString(sha) || len(sha) != 40 {
+		return nil, nil
+	}
+	return osvQuery(map[string]any{"commit": sha})
+}
+
+// osvQuery posts a query to OSV and returns the advisory IDs it matches.
+func osvQuery(query map[string]any) ([]string, error) {
+	payload, err := json.Marshal(query)
 	if err != nil {
 		return nil, err
 	}
@@ -85,16 +100,64 @@ func effectiveDays(action, pinnedRef string, days *uint) *uint {
 	return &zero
 }
 
-// checkKnownAdvisory flags an Action pinned to a version that OSV lists as
-// affected by an advisory. Only GitHub Actions are covered for now.
+// hookDays returns the cooldown for a pre-commit hook's update. Like
+// effectiveDays, a known advisory on the currently pinned commit lifts the
+// cooldown so the fix is not delayed. rev is the hook's current rev: a full SHA
+// is looked up directly, a tag on GitHub is resolved to its SHA first. Anything
+// else (a non-GitHub tag, a lookup failure) keeps the normal cooldown.
+func hookDays(repo, rev, token string, days *uint) *uint {
+	if days == nil || *days == 0 {
+		return days
+	}
+	sha := rev
+	if len(sha) != 40 || !commitHashRe.MatchString(sha) {
+		action, ok := strings.CutPrefix(repo, GitHubPrefix)
+		if !ok || rev == "" {
+			return days
+		}
+		resolved, err := resolveTagSHA(strings.TrimSuffix(action, ".git"), rev, token)
+		if err != nil {
+			log.Debug().Err(err).Str("repo", repo).Msg("cannot resolve hook rev, keeping --stable cooldown")
+			return days
+		}
+		sha = resolved
+	}
+	ids, err := commitAdvisories(sha)
+	if err != nil {
+		log.Debug().Err(err).Str("repo", repo).Msg("advisory lookup failed, keeping --stable cooldown")
+		return days
+	}
+	if len(ids) == 0 {
+		return days
+	}
+	log.Warn().Msgf("%s@%s is affected by %s: bypassing the --stable cooldown to take the latest release",
+		repo, rev, strings.Join(ids, ", "))
+	zero := uint(0)
+	return &zero
+}
+
+// checkKnownAdvisory flags a dependency pinned to a version or commit that OSV
+// lists as affected by an advisory. GitHub Actions are looked up by version,
+// pre-commit hooks by the commit ghat pinned them to.
 func checkKnownAdvisory(d dep) checkResult {
-	if d.source != SourceGHA {
-		return checkResult{"known-advisory", checkSkip, "not a GitHub Action"}
+	var (
+		ids []string
+		err error
+	)
+	switch d.source {
+	case SourceGHA:
+		if d.pinnedTag == "" {
+			return checkResult{"known-advisory", checkSkip, "no version to look up"}
+		}
+		ids, err = actionAdvisories(d.owner+"/"+d.repo, d.pinnedTag)
+	case SourcePreCommit:
+		if d.pinnedSHA == "" {
+			return checkResult{"known-advisory", checkSkip, "no pinned commit to look up"}
+		}
+		ids, err = commitAdvisories(d.pinnedSHA)
+	default:
+		return checkResult{"known-advisory", checkSkip, "not a GitHub Action or pre-commit hook"}
 	}
-	if d.pinnedTag == "" {
-		return checkResult{"known-advisory", checkSkip, "no version to look up"}
-	}
-	ids, err := actionAdvisories(d.owner+"/"+d.repo, d.pinnedTag)
 	if err != nil {
 		return checkResult{"known-advisory", checkSkip, "lookup failed"}
 	}

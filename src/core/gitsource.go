@@ -204,8 +204,13 @@ func getLatestTagViaGitBefore(repoURL string, days uint) (sha, tag string, err e
 // latestTagViaGit resolves the newest tag of a non-GitHub repo, honouring the
 // --stable cooldown when set.
 func (f *Flags) latestTagViaGit(repoURL string) (sha, tag string, err error) {
-	if f.Days == nil {
+	return latestTagViaGitDays(repoURL, f.Days)
+}
+
+// latestTagViaGitDays is latestTagViaGit with the cooldown given explicitly.
+func latestTagViaGitDays(repoURL string, days *uint) (sha, tag string, err error) {
+	if days == nil {
 		return getLatestTagViaGit(repoURL)
 	}
-	return getLatestTagViaGitBefore(repoURL, *f.Days)
+	return getLatestTagViaGitBefore(repoURL, *days)
 }

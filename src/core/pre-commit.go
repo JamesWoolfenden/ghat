@@ -164,11 +164,14 @@ func (f *Flags) UpdateHooks() error {
 			repoURL = sub
 		}
 
+		// A known advisory on the current rev lifts the --stable cooldown.
+		days := hookDays(item.Repo, item.Rev, f.GitHubToken, f.Days)
+
 		if strings.HasPrefix(repoURL, GitHubPrefix) {
 			// pre-commit accepts `https://github.com/org/repo.git` but the
 			// REST API does not — /repos/org/repo.git/tags is a 404.
 			action := strings.TrimSuffix(strings.TrimPrefix(repoURL, GitHubPrefix), ".git")
-			tag, err := f.latestTag(action)
+			tag, err := latestTagDays(action, f.GitHubToken, days)
 
 			if err != nil {
 				log.Info().Msgf("failed to find %s", item.Repo)
@@ -185,7 +188,7 @@ func (f *Flags) UpdateHooks() error {
 			continue
 		}
 
-		sha, tag, err := f.latestTagViaGit(repoURL)
+		sha, tag, err := latestTagViaGitDays(repoURL, days)
 		if err != nil {
 			log.Info().Err(err).Msgf("failed to resolve %s via git ls-remote", item.Repo)
 			continue

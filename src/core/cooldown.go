@@ -74,10 +74,16 @@ func commitDate(action, sha, gitHubToken string) (time.Time, error) {
 
 // latestTag is GetLatestTag, honouring the --stable cooldown when set.
 func (f *Flags) latestTag(action string) (interface{}, error) {
-	if f.Days == nil {
-		return GetLatestTag(action, f.GitHubToken)
+	return latestTagDays(action, f.GitHubToken, f.Days)
+}
+
+// latestTagDays is latestTag with the cooldown given explicitly, so a caller
+// can lift it for one dependency (a security fix) without touching the flags.
+func latestTagDays(action, token string, days *uint) (interface{}, error) {
+	if days == nil {
+		return GetLatestTag(action, token)
 	}
-	return GetLatestTagBefore(action, f.GitHubToken, *f.Days)
+	return GetLatestTagBefore(action, token, *days)
 }
 
 // providerVersionsURL serves every version of a provider with its publish date

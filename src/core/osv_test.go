@@ -3,6 +3,7 @@ package core
 import (
 	"encoding/json"
 	"net/http"
+	"strings"
 	"testing"
 )
 
@@ -116,5 +117,106 @@ func TestCheckKnownAdvisory(t *testing.T) {
 	}
 	if c := checkKnownAdvisory(dep{source: SourceGo, pinnedTag: "v4.0.0"}); c.outcome != checkSkip {
 		t.Fatalf("non-action should skip: %+v", c)
+	}
+}
+
+const hookSHA = "0123456789abcdef0123456789abcdef01234567"
+
+// osvCommitServer answers commit queries: only hookSHA is affected.
+func osvCommitServer(t *testing.T, hits *int) {
+	t.Helper()
+	fakeGitHub(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/query" || r.Method != http.MethodPost {
+			http.NotFound(w, r)
+			return
+		}
+		*hits++
+		var q struct{ Commit string }
+		_ = json.NewDecoder(r.Body).Decode(&q)
+		if q.Commit != hookSHA {
+			_, _ = w.Write([]byte(`{}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"vulns":[{"id":"GHSA-hook-hook-hook"}]}`))
+	})
+}
+
+func TestCommitAdvisories(t *testing.T) {
+	hits := 0
+	osvCommitServer(t, &hits)
+
+	ids, err := commitAdvisories(hookSHA)
+	if err != nil || len(ids) != 1 || ids[0] != "GHSA-hook-hook-hook" {
+		t.Fatalf("affected commit: ids=%v err=%v", ids, err)
+	}
+	if ids, err = commitAdvisories(strings.Repeat("a", 40)); err != nil || len(ids) != 0 {
+		t.Fatalf("unaffected commit: ids=%v err=%v", ids, err)
+	}
+	hits = 0
+	for _, bad := range []string{"", "v1.2.3", "abc1234"} {
+		if ids, err = commitAdvisories(bad); err != nil || len(ids) != 0 {
+			t.Fatalf("%q: ids=%v err=%v", bad, ids, err)
+		}
+	}
+	if hits != 0 {
+		t.Fatalf("OSV queried %d times for non-SHA input", hits)
+	}
+}
+
+func TestHookDays(t *testing.T) {
+	hits := 0
+	osvCommitServer(t, &hits)
+	week := uint(7)
+	repo := "https://gitlab.example.com/org/hook"
+
+	if got := hookDays(repo, hookSHA, "", &week); got == nil || *got != 0 {
+		t.Fatalf("advisory on pinned SHA must lift the cooldown, got %v", got)
+	}
+	if got := hookDays(repo, strings.Repeat("a", 40), "", &week); got == nil || *got != 7 {
+		t.Fatalf("unaffected SHA must keep the cooldown, got %v", got)
+	}
+	// A tag on a non-GitHub host cannot be resolved cheaply: keep the cooldown.
+	hits = 0
+	if got := hookDays(repo, "v1.2.3", "", &week); got == nil || *got != 7 {
+		t.Fatalf("non-GitHub tag must keep the cooldown, got %v", got)
+	}
+	if hits != 0 {
+		t.Fatalf("OSV queried %d times for an unresolvable tag", hits)
+	}
+	if got := hookDays(repo, hookSHA, "", nil); got != nil {
+		t.Fatalf("no --stable must stay nil, got %v", got)
+	}
+	zero := uint(0)
+	if got := hookDays(repo, hookSHA, "", &zero); got == nil || *got != 0 {
+		t.Fatalf("--stable 0 must stay 0, got %v", got)
+	}
+}
+
+func TestHookDaysKeepsCooldownWhenOSVDown(t *testing.T) {
+	fakeGitHub(t, func(w http.ResponseWriter, r *http.Request) { http.Error(w, "boom", 500) })
+	week := uint(7)
+	if got := hookDays("https://gitlab.example.com/org/hook", hookSHA, "", &week); got == nil || *got != 7 {
+		t.Fatalf("OSV failure must keep the cooldown, got %v", got)
+	}
+}
+
+func TestCheckKnownAdvisoryHook(t *testing.T) {
+	hits := 0
+	osvCommitServer(t, &hits)
+	hook := dep{source: SourcePreCommit, owner: "org", repo: "hook", pinnedSHA: hookSHA}
+
+	if c := checkKnownAdvisory(hook); c.outcome != checkFail || c.detail != "GHSA-hook-hook-hook" {
+		t.Fatalf("affected hook: %+v", c)
+	}
+	if got := bucket([]checkResult{checkKnownAdvisory(hook)}); got != "RISK" {
+		t.Fatalf("bucket = %s, want RISK", got)
+	}
+	hook.pinnedSHA = strings.Repeat("a", 40)
+	if c := checkKnownAdvisory(hook); c.outcome != checkPass {
+		t.Fatalf("unaffected hook: %+v", c)
+	}
+	hook.pinnedSHA = ""
+	if c := checkKnownAdvisory(hook); c.outcome != checkSkip {
+		t.Fatalf("unpinned hook should skip: %+v", c)
 	}
 }
