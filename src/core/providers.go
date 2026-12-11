@@ -8,7 +8,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"time"
 
 	"github.com/hashicorp/hcl/v2"
 	"github.com/hashicorp/hcl/v2/hclwrite"
@@ -93,7 +92,7 @@ func (f *Flags) UpdateProvider(file string) error {
 						}
 
 						// Get latest version
-						latestVersion, err := f.providerLatest(provider.Namespace, provider.Type)
+						latestVersion, err := f.providerLatest(provider.Namespace, provider.Type, provider.CurrentVersion)
 						if err != nil {
 							log.Warn().Err(err).
 								Str("provider", provider.Source).
@@ -242,8 +241,11 @@ func GetLatestProviderVersion(namespace, providerType string) (string, error) {
 func getLatestProviderVersion(namespace, providerType string) (string, error) {
 	url := fmt.Sprintf("https://registry.terraform.io/v1/providers/%s/%s/versions", namespace, providerType)
 
-	client := &http.Client{Timeout: 30 * time.Second}
-	resp, err := client.Get(url)
+	req, err := http.NewRequest(http.MethodGet, url, nil)
+	if err != nil {
+		return "", err
+	}
+	resp, err := _httpClient.Load().Do(req)
 	if err != nil {
 		return "", fmt.Errorf("failed to query registry: %w", err)
 	}

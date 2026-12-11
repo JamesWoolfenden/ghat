@@ -186,9 +186,12 @@ func pickTagBefore(ref ImageReference, tags []string, days uint) string {
 }
 
 // providerLatest is getLatestProviderVersion, honouring the --stable cooldown.
-func (f *Flags) providerLatest(namespace, providerType string) (string, error) {
-	if f.Days == nil {
+// current is the version the file pins now: a known advisory on it lifts the
+// cooldown so the fix is not delayed.
+func (f *Flags) providerLatest(namespace, providerType, current string) (string, error) {
+	days := providerDays(namespace, providerType, current, f.Days)
+	if days == nil {
 		return getLatestProviderVersion(namespace, providerType)
 	}
-	return getLatestProviderVersionBefore(namespace, providerType, *f.Days)
+	return getLatestProviderVersionBefore(namespace, providerType, *days)
 }

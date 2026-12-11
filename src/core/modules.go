@@ -264,7 +264,7 @@ func (f *Flags) UpdateSource(module string, moduleType string, version string) (
 
 					return "git::" + url + subdir + "?ref=" + sha, tag, nil
 				} else {
-					hash, version, err := f.GetGithubLatestHash(newModule)
+					hash, version, err := f.getGithubLatestHashFor(newModule, version)
 					if err != nil {
 						return "", "", err
 					}
@@ -382,10 +382,12 @@ func (f *Flags) WithSubDir(version string, newModule string, subdir string) (str
 func (f *Flags) UpdateGithubSource(version string, newModule string) (string, string, error) {
 	var hash string
 
+	current := version
+
 	var err error
 
 	if f.Update {
-		hash, version, err = f.GetGithubLatestHash(newModule)
+		hash, version, err = f.getGithubLatestHashFor(newModule, current)
 		if err != nil {
 			return "", "", err
 		}
@@ -395,13 +397,13 @@ func (f *Flags) UpdateGithubSource(version string, newModule string) (string, st
 			if err != nil {
 				// Tag not found — upgrade to latest available version.
 				log.Warn().Str("module", newModule).Str("version", version).Msg("version tag not found, upgrading to latest")
-				hash, version, err = f.GetGithubLatestHash(newModule)
+				hash, version, err = f.getGithubLatestHashFor(newModule, current)
 				if err != nil {
 					return "", "", err
 				}
 			}
 		} else {
-			hash, version, err = f.GetGithubLatestHash(newModule)
+			hash, version, err = f.getGithubLatestHashFor(newModule, current)
 			if err != nil {
 				return "", "", err
 			}
@@ -412,6 +414,13 @@ func (f *Flags) UpdateGithubSource(version string, newModule string) (string, st
 }
 
 func (f *Flags) GetGithubLatestHash(newModule string) (string, string, error) {
+	return f.getGithubLatestHashFor(newModule, "")
+}
+
+// getGithubLatestHashFor resolves the newest tag of a GitHub module. current is
+// the version the module uses now; a known advisory on it lifts the --stable
+// cooldown so the fix is not delayed.
+func (f *Flags) getGithubLatestHashFor(newModule, current string) (string, string, error) {
 	name := strings.Split(newModule, "github.com/")
 
 	if len(name) < 2 {
@@ -423,7 +432,8 @@ func (f *Flags) GetGithubLatestHash(newModule string) (string, string, error) {
 		return "", "", fmt.Errorf("modules string doesnt end in .git")
 	}
 
-	payload, err := f.latestTag(action[0])
+	days := hookDays(GitHubPrefix+action[0], current, f.GitHubToken, f.Days)
+	payload, err := latestTagDays(action[0], f.GitHubToken, days)
 
 	if err != nil {
 		return "", "", err

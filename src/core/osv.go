@@ -46,6 +46,35 @@ func goModuleAdvisories(module, version string) ([]string, error) {
 	})
 }
 
+// providerDays returns the cooldown for a Terraform provider's update. A
+// provider is published as a Go module, github.com/<namespace>/terraform-
+// provider-<type> by convention, and that is where OSV files its advisories. A
+// known advisory on the exact pinned version lifts the cooldown. A constraint
+// such as "~> 5.0" does not say which version is installed, so it keeps the
+// cooldown, as does any lookup failure.
+func providerDays(namespace, providerType, current string, days *uint) *uint {
+	if days == nil || *days == 0 || namespace == "" || providerType == "" {
+		return days
+	}
+	version := strings.TrimSpace(current)
+	if version == "" || hasVersionConstraint(version) {
+		return days
+	}
+	module := "github.com/" + namespace + "/terraform-provider-" + providerType
+	ids, err := goModuleAdvisories(module, version)
+	if err != nil {
+		log.Debug().Err(err).Str("provider", namespace+"/"+providerType).Msg("advisory lookup failed, keeping --stable cooldown")
+		return days
+	}
+	if len(ids) == 0 {
+		return days
+	}
+	log.Warn().Msgf("provider %s/%s %s is affected by %s: bypassing the --stable cooldown to take the latest release",
+		namespace, providerType, version, strings.Join(ids, ", "))
+	zero := uint(0)
+	return &zero
+}
+
 // commitAdvisories asks OSV which advisories affect a git commit. OSV matches
 // commits against the affected ranges of advisories for the repositories that
 // carry them, which suits pre-commit hooks: they have no package ecosystem.

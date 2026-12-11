@@ -2,9 +2,11 @@ package core
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 )
 
 func osvServer(t *testing.T, vulns string, hits *int) {
@@ -283,5 +285,141 @@ func TestCheckKnownAdvisoryGo(t *testing.T) {
 	d.version = ""
 	if c := checkKnownAdvisory(d); c.outcome != checkSkip {
 		t.Fatalf("no version should skip: %+v", c)
+	}
+}
+
+func TestProviderDays(t *testing.T) {
+	hits := 0
+	fakeGitHub(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/query" {
+			http.NotFound(w, r)
+			return
+		}
+		hits++
+		var q struct {
+			Package struct{ Name, Ecosystem string }
+			Version string
+		}
+		_ = json.NewDecoder(r.Body).Decode(&q)
+		if q.Package.Ecosystem == "Go" && q.Package.Name == "github.com/hashicorp/terraform-provider-aws" && q.Version == "5.1.0" {
+			_, _ = w.Write([]byte(`{"vulns":[{"id":"GO-2026-0002"}]}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{}`))
+	})
+	week := uint(7)
+
+	if got := providerDays("hashicorp", "aws", "5.1.0", &week); got == nil || *got != 0 {
+		t.Fatalf("advisory on the pinned version must lift the cooldown, got %v", got)
+	}
+	if got := providerDays("hashicorp", "aws", "5.2.0", &week); got == nil || *got != 7 {
+		t.Fatalf("unaffected version must keep the cooldown, got %v", got)
+	}
+	hits = 0
+	for _, cur := range []string{"", "~> 5.0", ">= 5.1.0"} {
+		if got := providerDays("hashicorp", "aws", cur, &week); got == nil || *got != 7 {
+			t.Fatalf("%q names no installed version: want the cooldown kept, got %v", cur, got)
+		}
+	}
+	if hits != 0 {
+		t.Fatalf("OSV queried %d times for versions that name no release", hits)
+	}
+	if got := providerDays("hashicorp", "aws", "5.1.0", nil); got != nil {
+		t.Fatalf("no --stable must stay nil, got %v", got)
+	}
+}
+
+func TestProviderLatestLiftsCooldownForAffectedVersion(t *testing.T) {
+	day := func(n int) string {
+		return time.Now().Add(-time.Duration(n) * 24 * time.Hour).UTC().Format(time.RFC3339)
+	}
+	fakeGitHub(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/query":
+			var q struct{ Version string }
+			_ = json.NewDecoder(r.Body).Decode(&q)
+			if q.Version == "5.0.0" {
+				_, _ = w.Write([]byte(`{"vulns":[{"id":"GO-2026-0003"}]}`))
+				return
+			}
+			_, _ = w.Write([]byte(`{}`))
+		case "/v2/providers/hashicorp/aws":
+			_, _ = fmt.Fprintf(w, `{"included":[
+			 {"attributes":{"version":"5.0.0","published-at":%q}},
+			 {"attributes":{"version":"5.1.0","published-at":%q}},
+			 {"attributes":{"version":"5.2.0","published-at":%q}}]}`, day(90), day(10), day(1))
+		case "/v1/providers/hashicorp/aws/versions":
+			_, _ = w.Write([]byte(`{"versions":[{"version":"5.2.0"}]}`))
+		default:
+			http.NotFound(w, r)
+		}
+	})
+	week := uint(7)
+	f := &Flags{Days: &week}
+
+	got, err := f.providerLatest("hashicorp", "aws", "5.1.0")
+	if err != nil || got != "5.1.0" {
+		t.Fatalf("unaffected pin: want the cooldown (5.1.0), got %q err=%v", got, err)
+	}
+	got, err = f.providerLatest("hashicorp", "aws", "5.0.0")
+	if err != nil || got != "5.2.0" {
+		t.Fatalf("affected pin: want the newest release (5.2.0) despite the cooldown, got %q err=%v", got, err)
+	}
+}
+
+func TestGithubModuleLatestLiftsCooldownForAffectedVersion(t *testing.T) {
+	cooldownAPI(t) // v1.0.0 60d, v1.1.0 10d, v1.2.0 1d old
+	osvHits := 0
+	osvOver := func(base http.HandlerFunc) {
+		fakeGitHub(t, func(w http.ResponseWriter, r *http.Request) {
+			switch {
+			case r.URL.Path == "/v1/query":
+				osvHits++
+				var q struct{ Commit string }
+				_ = json.NewDecoder(r.Body).Decode(&q)
+				if q.Commit == "sha100" || q.Commit == hookSHA {
+					_, _ = w.Write([]byte(`{"vulns":[{"id":"GHSA-mod-mod-mod"}]}`))
+					return
+				}
+				_, _ = w.Write([]byte(`{}`))
+			case strings.HasSuffix(r.URL.Path, "/git/ref/tags/v1.0.0"), strings.HasSuffix(r.URL.Path, "/git/refs/tags/v1.0.0"):
+				_, _ = w.Write([]byte(`{"object":{"type":"commit","sha":"` + hookSHA + `"}}`))
+			default:
+				base(w, r)
+			}
+		})
+	}
+	// Re-serve the cooldown fixtures behind the OSV and tag-resolution routes.
+	age := map[string]int{"sha100": 60, "sha110": 10, "sha120": 1}
+	osvOver(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/repos/owner/repo/tags":
+			_, _ = fmt.Fprint(w, `[{"name":"v1.2.0","commit":{"sha":"sha120"}},{"name":"v1.1.0","commit":{"sha":"sha110"}},{"name":"v1.0.0","commit":{"sha":"sha100"}}]`)
+		case strings.HasPrefix(r.URL.Path, "/repos/owner/repo/commits/"):
+			d, ok := age[strings.TrimPrefix(r.URL.Path, "/repos/owner/repo/commits/")]
+			if !ok {
+				http.NotFound(w, r)
+				return
+			}
+			when := time.Now().Add(-time.Duration(d) * 24 * time.Hour).UTC().Format(time.RFC3339)
+			_, _ = fmt.Fprintf(w, `{"commit":{"committer":{"date":%q}}}`, when)
+		default:
+			http.NotFound(w, r)
+		}
+	})
+	three := uint(3)
+	f := &Flags{Days: &three}
+
+	_, tag, err := f.getGithubLatestHashFor("github.com/owner/repo.git", "v1.1.0")
+	if err != nil || tag != "v1.1.0" {
+		t.Fatalf("unaffected: want the cooldown (v1.1.0), got %q err=%v", tag, err)
+	}
+	_, tag, err = f.getGithubLatestHashFor("github.com/owner/repo.git", "v1.0.0")
+	if err != nil || tag != "v1.2.0" {
+		t.Fatalf("affected: want the newest tag (v1.2.0) despite the cooldown, got %q err=%v", tag, err)
+	}
+	_, tag, err = f.GetGithubLatestHash("github.com/owner/repo.git")
+	if err != nil || tag != "v1.1.0" {
+		t.Fatalf("GetGithubLatestHash keeps the cooldown, got %q err=%v", tag, err)
 	}
 }
