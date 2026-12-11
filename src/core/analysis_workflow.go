@@ -39,15 +39,15 @@ type stepFacts struct {
 
 // workflowFacts is the YAML pass behind the fields this file adds.
 type workflowFacts struct {
-	steps       map[int]stepFacts
-	docker      []DockerStepAnalysis
-	jobs        map[string]*jobFacts
-	triggers    []string
-	release     bool
-	lowTrust    bool
-	readAll     bool
-	cacheMode   string
-	callOnly    bool
+	steps     map[int]stepFacts
+	docker    []DockerStepAnalysis
+	jobs      map[string]*jobFacts
+	triggers  []string
+	release   bool
+	lowTrust  bool
+	readAll   bool
+	cacheMode string
+	callOnly  bool
 }
 
 type jobFacts struct {
