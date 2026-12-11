@@ -7,18 +7,19 @@ import (
 // Flags represents command-line flags and configuration
 type Flags struct {
 	// Existing fields
-	DryRun          bool
-	Update          bool
-	File            string
-	Directory       string
-	GitHubToken     string
-	Stable          *uint
-	Entries         []string // For tracking entries
-	Days            *uint    // Days parameter
-	ContinueOnError bool     // Continue on error flag
-	Deep            bool
-	Sources         []string
-	Exclude         string // regex pattern; matching scanned paths are skipped
+	DryRun            bool
+	Update            bool
+	File              string
+	Directory         string
+	GitHubToken       string
+	Stable            *uint
+	Entries           []string // For tracking entries
+	Days              *uint    // Days parameter
+	ContinueOnError   bool     // Continue on error flag
+	Deep              bool
+	Sources           []string
+	AllowedRegistries []string // extra hosts a lockfile or index may point at (audit)
+	Exclude           string   // regex pattern; matching scanned paths are skipped
 
 	// New cache fields
 	Cache        *Cache

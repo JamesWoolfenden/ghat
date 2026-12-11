@@ -3,6 +3,7 @@ package core
 import (
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -97,6 +98,19 @@ func (f *Flags) Audit() error {
 		fmt.Println()
 	}
 
+	srcFindings := f.scanDependencySources()
+	srcRisk := 0
+	if len(srcFindings) > 0 {
+		fmt.Printf("dependency sources (%d):\n", len(srcFindings))
+		for _, s := range srcFindings {
+			fmt.Printf("  %s\n", s)
+			if s.Risk {
+				srcRisk++
+			}
+		}
+		fmt.Println()
+	}
+
 	var results []auditResult
 	seen := map[string]bool{}
 
@@ -140,16 +154,17 @@ func (f *Flags) Audit() error {
 		results = append(results, res)
 	}
 
+	var problems []error
 	if err := reportAudit(results); err != nil {
-		if len(local) > 0 {
-			return fmt.Errorf("%w; %d local unpinned installs", err, len(local))
-		}
-		return err
+		problems = append(problems, err)
 	}
 	if len(local) > 0 {
-		return fmt.Errorf("%d local unpinned installs", len(local))
+		problems = append(problems, fmt.Errorf("%d local unpinned installs", len(local)))
 	}
-	return nil
+	if srcRisk > 0 {
+		problems = append(problems, fmt.Errorf("%d dependency sources outside the allowed registries", srcRisk))
+	}
+	return errors.Join(problems...)
 }
 
 func (f *Flags) listModules() ([]string, error) {

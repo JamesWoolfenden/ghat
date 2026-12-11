@@ -661,6 +661,26 @@ Then register the same public key as a **signing** key (separate from auth):
 Third-party deps failing `signed-pin` aren't yours to fix — that's why the
 check is STALE, not RISK.
 
+#### Where dependencies come from
+
+A lockfile pins *what* is installed, not *where it comes from*: change a package's `resolved` URL and its integrity hash together and `npm ci` still passes. `audit` also lists dependencies whose source is somewhere unexpected, from files in the audited directory (anything under `node_modules`, `vendor` and `.terraform` is skipped):
+
+| file | flagged |
+| --- | --- |
+| `package-lock.json` | `resolved` URLs on a host that isn't an allowed registry (grouped per host) |
+| `package.json` | `git:`, `github:`, `user/repo`, `http(s):` specs as `RISK`; `file:` / `link:` as informational |
+| `.npmrc` | `registry=` and `@scope:registry=` on a host that isn't allowed |
+| `go.mod` | `replace` to a different module as `RISK`; `replace` to a local path as informational |
+| `requirements*.txt` | `--index-url`, `--extra-index-url`, `--find-links` on a host that isn't allowed |
+
+`registry.npmjs.org`, `registry.yarnpkg.com`, `pypi.org` and `files.pythonhosted.org` are allowed by default. Add your own (an internal Artifactory or Nexus) with `--registry`:
+
+```shell
+ghat audit -d . --registry artifactory.example.com
+```
+
+Any `RISK` makes the command exit non-zero. `yarn.lock`, `pnpm-lock.yaml`, `uv.lock` and a `--base <ref>` diff mode are not covered yet.
+
 ### org
 
 Runs `sweep` against every non-fork repo owned by a user, organisation, or GitLab group, and optionally opens a PR/MR with the pinning changes. Use this to roll out SHA-pinning across an entire estate in one shot.

@@ -816,6 +816,10 @@ var auditCmd = &cli.Command{
 			Aliases: []string{"s"},
 			Usage:   "dependency sources to audit (go, gha, pre-commit, terraform); repeat or comma-separate; default all",
 		},
+		&cli.StringSliceFlag{
+			Name:  "registry",
+			Usage: "extra package registry host a lockfile or index may point at (e.g. artifactory.example.com); repeat or comma-separate",
+		},
 		&cli.StringFlag{
 			Name:  "exclude",
 			Usage: "regex pattern; matching scanned paths are skipped",
@@ -847,6 +851,7 @@ var auditCmd = &cli.Command{
 		myFlags.Directory = c.String("directory")
 		myFlags.Deep = c.Bool("deep")
 		myFlags.Sources = c.StringSlice("source")
+		myFlags.AllowedRegistries = c.StringSlice("registry")
 		myFlags.Exclude = c.String("exclude")
 		myFlags.GitHubToken = c.String("token")
 		myFlags.CacheEnabled = !c.Bool("no-cache")
