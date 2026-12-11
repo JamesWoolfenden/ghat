@@ -106,10 +106,13 @@ func main() {
 				Aliases:   []string{"w"},
 				Usage:     "updates Terraform module versions with versioned hashes",
 				UsageText: "ghat swipe",
-				Action: func(*cli.Context) error {
+				Action: func(c *cli.Context) error {
+					applyStable(c, &myFlags)
+
 					return myFlags.Action("swipe")
 				},
 				Flags: []cli.Flag{
+					stableFlag(),
 					&cli.StringFlag{
 						Name:        "file",
 						Aliases:     []string{"f"},
@@ -159,10 +162,13 @@ func main() {
 				Aliases:   []string{"p"},
 				Usage:     "updates pre-commit version with hashes",
 				UsageText: "ghat sift",
-				Action: func(*cli.Context) error {
+				Action: func(c *cli.Context) error {
+					applyStable(c, &myFlags)
+
 					return myFlags.Action("sift")
 				},
 				Flags: []cli.Flag{
+					stableFlag(),
 					&cli.StringFlag{
 						Name:        "directory",
 						Aliases:     []string{"d"},
@@ -234,6 +240,27 @@ func main() {
 }
 
 // Add these flags to your CLI commands (swot, swipe, sift)
+
+// stableFlag is the --stable cooldown flag shared by the pinners.
+func stableFlag() *cli.UintFlag {
+	return &cli.UintFlag{
+		Name:        "stable",
+		Aliases:     []string{"s"},
+		Usage:       "days to wait for stabilisation of release",
+		Value:       0,
+		DefaultText: "0",
+		Category:    "delay",
+	}
+}
+
+// applyStable sets the cooldown only when --stable was given, so a command run
+// without it behaves exactly as before.
+func applyStable(c *cli.Context, f *core.Flags) {
+	if c.IsSet("stable") {
+		days := c.Uint("stable")
+		f.Days = &days
+	}
+}
 
 var hardenCmd = &cli.Command{
 	Name:  "harden",
@@ -408,6 +435,7 @@ var shakeCmd = &cli.Command{
 	Aliases: []string{"k"},
 	Usage:   "updates Terraform provider versions to latest",
 	Flags: []cli.Flag{
+		stableFlag(),
 		&cli.StringFlag{
 			Name:    "directory",
 			Aliases: []string{"d"},
@@ -440,6 +468,7 @@ var shakeCmd = &cli.Command{
 		myFlags.Exclude = c.String("exclude")
 		myFlags.DryRun = c.Bool("dry-run")
 		myFlags.ContinueOnError = c.Bool("continue-on-error")
+		applyStable(c, myFlags)
 
 		return myFlags.Action("shake")
 	},
@@ -521,6 +550,7 @@ var kubeCmd = &cli.Command{
 	Aliases: []string{"k8s"},
 	Usage:   "pins container images in Kubernetes manifests to SHA digests",
 	Flags: []cli.Flag{
+		stableFlag(),
 		&cli.StringFlag{
 			Name:    "directory",
 			Aliases: []string{"d"},
@@ -554,6 +584,7 @@ var kubeCmd = &cli.Command{
 		myFlags.DryRun = c.Bool("dry-run")
 		myFlags.ContinueOnError = c.Bool("continue-on-error")
 		myFlags.GitHubToken = githubToken()
+		applyStable(c, myFlags)
 
 		if myFlags.File == "" {
 			var err error
@@ -572,6 +603,7 @@ var dockCmd = &cli.Command{
 	Aliases: []string{"df"},
 	Usage:   "pins Dockerfile FROM and COPY --from images to SHA digests",
 	Flags: []cli.Flag{
+		stableFlag(),
 		&cli.StringFlag{
 			Name:    "directory",
 			Aliases: []string{"d"},
@@ -605,6 +637,7 @@ var dockCmd = &cli.Command{
 		myFlags.DryRun = c.Bool("dry-run")
 		myFlags.ContinueOnError = c.Bool("continue-on-error")
 		myFlags.GitHubToken = githubToken()
+		applyStable(c, myFlags)
 
 		if myFlags.File == "" {
 			var err error
@@ -624,6 +657,7 @@ var subCmd = &cli.Command{
 	Usage:     "updates git submodule pins to latest tagged release SHA",
 	UsageText: "ghat sub -d .",
 	Flags: []cli.Flag{
+		stableFlag(),
 		&cli.StringFlag{
 			Name:    "directory",
 			Aliases: []string{"d"},
@@ -658,6 +692,7 @@ var subCmd = &cli.Command{
 		myFlags.ContinueOnError = c.Bool("continue-on-error")
 		myFlags.Exclude = c.String("exclude")
 		myFlags.GitHubToken = c.String("token")
+		applyStable(c, myFlags)
 
 		return myFlags.Action(core.ActionSub)
 	},

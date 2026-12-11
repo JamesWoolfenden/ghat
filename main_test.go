@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jameswoolfenden/ghat/src/core"
 	"github.com/urfave/cli/v2"
 )
 
@@ -66,5 +67,47 @@ func TestRejectPositionalArgs(t *testing.T) {
 				t.Fatal("action ran despite stray arguments")
 			}
 		})
+	}
+}
+
+func TestApplyStableOnlyWhenGiven(t *testing.T) {
+	run := func(args ...string) *core.Flags {
+		f := core.NewFlags()
+		app := &cli.App{Commands: []*cli.Command{{
+			Name:   "pin",
+			Flags:  []cli.Flag{stableFlag()},
+			Action: func(c *cli.Context) error { applyStable(c, f); return nil },
+		}}}
+		if err := app.Run(append([]string{"ghat", "pin"}, args...)); err != nil {
+			t.Fatal(err)
+		}
+		return f
+	}
+
+	if f := run(); f.Days != nil {
+		t.Fatalf("no --stable must leave the cooldown off, got %d", *f.Days)
+	}
+	if f := run("--stable", "30"); f.Days == nil || *f.Days != 30 {
+		t.Fatalf("--stable 30: got %v", f.Days)
+	}
+	if f := run("-s", "7"); f.Days == nil || *f.Days != 7 {
+		t.Fatalf("-s 7: got %v", f.Days)
+	}
+	if f := run("--stable", "0"); f.Days == nil || *f.Days != 0 {
+		t.Fatalf("an explicit --stable 0 is set, not absent: got %v", f.Days)
+	}
+}
+
+func TestPinnerCommandsAcceptStable(t *testing.T) {
+	for _, cmd := range []*cli.Command{shakeCmd, kubeCmd, dockCmd, subCmd} {
+		found := false
+		for _, fl := range cmd.Flags {
+			if fl.Names()[0] == "stable" {
+				found = true
+			}
+		}
+		if !found {
+			t.Errorf("%s has no --stable flag", cmd.Name)
+		}
 	}
 }
