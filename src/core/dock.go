@@ -181,6 +181,9 @@ func (f *Flags) pinDockerImage(kind, imageStr, line string, priorLines []string,
 	}
 
 	imgRef := parseImageReference(bareResolved)
+	// A tag that came from a variable cannot be rewritten in the file, so it
+	// must stay as resolved.
+	imgRef.Fixed = strings.Contains(imageStr, "$")
 	digest, err := imageDigestFunc(f, &imgRef)
 	if err != nil {
 		log.Warn().Err(err).Str("image", bareResolved).Msg("failed to get digest, skipping")

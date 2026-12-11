@@ -165,7 +165,8 @@ func ResolveActionSHA(action, tag, token string) (string, error) {
 // `image@sha256:… # tag` (YAML comment form used by GitLab CI / Kubernetes).
 func ResolveImageDigest(image string, dockerfileStyle bool, githubToken string) (string, error) {
 	ref := parseImageReference(image)
-	f := &Flags{GitHubToken: githubToken}
+	// Library callers resolve exactly the reference they pass: never upgrade it.
+	f := &Flags{GitHubToken: githubToken, PinOnly: true}
 	digest, err := f.getImageDigest(&ref)
 	if err != nil {
 		return "", err

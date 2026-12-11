@@ -295,14 +295,32 @@ The cooldown applies to every pinner, using each source's own publish date:
 | --- | --- |
 | `swot`, `swipe`, `sift`, `sub` (GitHub) | commit date of the tag |
 | `shake` | the Terraform Registry `published-at` of the version |
-| `kube`, `dock`, `stun` (image with no tag) | the image build date of each candidate tag |
+| `kube`, `dock`, `stun` (images, tagged or not) | the image build date of each candidate tag |
 | `org` | `--stable N`, passed to every repo |
 
-If a date can't be found the item is skipped with a warning, never pinned to the newest version. Not covered: hooks and submodules hosted outside GitHub, and images with an explicit tag (those are re-pinned to a digest, not upgraded).
+If a date can't be found the item is skipped with a warning, never pinned to the newest version. Hooks and submodules hosted outside GitHub are dated from a blobless clone through your own `git`, so your credential helpers still apply.
+
+##### Image tags move like Actions do
+
+An image with an explicit tag is treated the way an Action is: ghat moves it to the newest release, and `--stable` holds back releases that are too new.
+
+```text
+FROM python:3.11-slim          ->  FROM python:3.13-slim@sha256:...
+FROM alpine:3.20@sha256:...    ->  FROM alpine:3.24@sha256:...   (tag and digest move together)
+```
+
+- The tag keeps its shape: the same variant suffix (`-slim`, `-alpine`, `-bookworm`), the same number of version components, and the same `v` prefix. `3.11-slim` never becomes `3.13.1` or `3.13-alpine`.
+- **Major versions are included.** `postgres:15` becomes `postgres:17`, which for a database or a language runtime can break a build. Use `--pin-only` to pin the tag you wrote to its digest without moving it. Tags that are not versions (`latest`, `bookworm`) are pinned, not moved.
+- A tag that comes from a variable (`FROM python:${V}`) is pinned but never moved, since the file text would no longer match what was resolved.
+- If the registry can't be listed or a candidate's build date can't be found, the tag is left as written.
+
+`--pin-only` is available on `dock`, `kube`, `stun`, `swot` and `all`.
 
 ##### Security fixes skip the cooldown
 
-A cooldown that delays every update also delays security fixes. For GitHub Actions, ghat asks [OSV](https://osv.dev) whether your currently pinned version has a known advisory. If it does, the cooldown is lifted for that action, the latest release is used, and the advisory IDs are logged. If OSV can't be reached the normal cooldown applies. This only runs when `--stable` is set.
+A cooldown that delays every update also delays security fixes. For GitHub Actions, pre-commit hooks, Terraform providers and GitHub-hosted Terraform modules, ghat asks [OSV](https://osv.dev) whether the version or commit you currently have pinned has a known advisory. If it does, the cooldown is lifted for that dependency, the latest release is used, and the advisory IDs are logged. If OSV can't be reached the normal cooldown applies. This only runs when `--stable` is set.
+
+For providers, a version constraint such as `~> 5.0` doesn't say what is installed, so ghat reads the version `terraform init` selected from `.terraform.lock.hcl` next to the `.tf` file. `ghat audit` runs the same lookup and reports an affected pin as RISK.
 
 #### Excluding paths
 

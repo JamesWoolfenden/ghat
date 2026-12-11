@@ -68,11 +68,13 @@ func main() {
 						myFlags.Days = &stable
 					}
 
+					myFlags.PinOnly = c.Bool("pin-only")
 					myFlags.Exclude = c.String("exclude")
 
 					return myFlags.Action("stun")
 				},
 				Flags: []cli.Flag{
+					pinOnlyFlag(),
 					&cli.StringFlag{
 						Name:     "directory",
 						Aliases:  []string{"d"},
@@ -250,6 +252,16 @@ func stableFlag() *cli.UintFlag {
 		Value:       0,
 		DefaultText: "0",
 		Category:    "delay",
+	}
+}
+
+// pinOnlyFlag is --pin-only: pin what is written without moving to a newer
+// version. Images with an explicit tag move to the newest release by default,
+// like Actions do, so the image commands need the opt-out.
+func pinOnlyFlag() *cli.BoolFlag {
+	return &cli.BoolFlag{
+		Name:  "pin-only",
+		Usage: "pin current tag to SHA without checking for upgrades",
 	}
 }
 
@@ -550,6 +562,7 @@ var kubeCmd = &cli.Command{
 	Aliases: []string{"k8s"},
 	Usage:   "pins container images in Kubernetes manifests to SHA digests",
 	Flags: []cli.Flag{
+		pinOnlyFlag(),
 		stableFlag(),
 		&cli.StringFlag{
 			Name:    "directory",
@@ -585,6 +598,7 @@ var kubeCmd = &cli.Command{
 		myFlags.ContinueOnError = c.Bool("continue-on-error")
 		myFlags.GitHubToken = githubToken()
 		applyStable(c, myFlags)
+		myFlags.PinOnly = c.Bool("pin-only")
 
 		if myFlags.File == "" {
 			var err error
@@ -603,6 +617,7 @@ var dockCmd = &cli.Command{
 	Aliases: []string{"df"},
 	Usage:   "pins Dockerfile FROM and COPY --from images to SHA digests",
 	Flags: []cli.Flag{
+		pinOnlyFlag(),
 		stableFlag(),
 		&cli.StringFlag{
 			Name:    "directory",
@@ -638,6 +653,7 @@ var dockCmd = &cli.Command{
 		myFlags.ContinueOnError = c.Bool("continue-on-error")
 		myFlags.GitHubToken = githubToken()
 		applyStable(c, myFlags)
+		myFlags.PinOnly = c.Bool("pin-only")
 
 		if myFlags.File == "" {
 			var err error

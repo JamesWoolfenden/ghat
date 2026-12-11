@@ -361,7 +361,7 @@ func (f *Flags) UpdateGHA(file string) error {
 		}
 
 		if at := strings.Index(imageStr, "@sha256:"); at >= 0 {
-			newRef := imageStr[:at] + "@" + digest
+			newRef := retagPrefix(imageStr[:at], imgRef) + "@" + digest
 			if bareDigest && imgRef.Tag != "" {
 				newRef += " # " + imgRef.Tag
 			}

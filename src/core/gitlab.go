@@ -79,6 +79,13 @@ type ImageReference struct {
 	Digest      string
 	Original    string
 	TagImplicit bool // true when no tag was written in the source (defaulted to latest)
+
+	// Fixed means the tag must not change: it came from a variable, so the text
+	// written back would no longer match the image that was resolved.
+	Fixed bool
+	// UpgradedFrom is the tag written in the source when getImageDigest moved the
+	// reference to a newer one, so callers can rewrite the tag in place.
+	UpgradedFrom string
 }
 
 func (f *Flags) UpdateGitlab() error {
@@ -166,7 +173,7 @@ func (f *Flags) UpdateGitlab() error {
 			Msg("Image update")
 
 		if at := strings.Index(imageStr, "@sha256:"); at >= 0 {
-			newRef := imageStr[:at] + "@" + digest
+			newRef := retagPrefix(imageStr[:at], imgRef) + "@" + digest
 			if bareDigest && imgRef.Tag != "" {
 				// Already fully pinned by digest — the digest itself is unchanged
 				// above; this only attaches a "# tag" readability annotation.
@@ -358,6 +365,13 @@ func (f *Flags) getImageDigest(ref *ImageReference) (string, error) {
 		log.Info().Str("image", ref.Repository).Str("tag", ref.Tag).Msg("resolved implicit tag to best semantic version")
 	}
 
+	// An explicit tag moves to the newest release in its stream, like an Action
+	// does, unless --pin-only; --stable applies to the move.
+	if next := f.upgradeImageTag(*ref); next != ref.Tag {
+		log.Info().Str("image", ref.Repository).Str("from", ref.Tag).Str("to", next).Msg("upgrading image tag")
+		ref.UpgradedFrom, ref.Tag = ref.Tag, next
+	}
+
 	var imageStr string
 	bareDigestPin := ref.Tag == "" && ref.Digest != ""
 	if bareDigestPin {
@@ -420,6 +434,19 @@ func (f *Flags) getImageDigest(ref *ImageReference) (string, error) {
 	}
 
 	return digest, nil
+}
+
+// retagPrefix returns the text of an already-digest-pinned image up to its
+// "@sha256:", with the tag swapped when getImageDigest upgraded it. Without
+// this the caller would write the old tag beside the new tag's digest.
+func retagPrefix(prefix string, ref ImageReference) string {
+	if ref.UpgradedFrom == "" {
+		return prefix
+	}
+	if base, ok := strings.CutSuffix(prefix, ":"+ref.UpgradedFrom); ok {
+		return base + ":" + ref.Tag
+	}
+	return prefix
 }
 
 // formatImageWithDigest creates the new image reference with digest
