@@ -43,6 +43,7 @@ type dep struct {
 	repo      string
 	pinnedSHA string // the SHA *we* have pinned this dep to, if any
 	pinnedTag string // the "# tag" comment beside the pin, if any
+	version   string // the version a manifest requires (Go modules), if known
 	skip      string
 }
 
@@ -167,7 +168,13 @@ func (f *Flags) Audit() error {
 	return errors.Join(problems...)
 }
 
-func (f *Flags) listModules() ([]string, error) {
+// goModule is a module a go.mod requires, with the version it requires.
+type goModule struct {
+	Path    string
+	Version string
+}
+
+func (f *Flags) listModules() ([]goModule, error) {
 	if f.Deep {
 		cmd := exec.Command("go", "list", "-m", "-json", "all")
 		cmd.Dir = f.Directory
@@ -176,11 +183,12 @@ func (f *Flags) listModules() ([]string, error) {
 			return nil, fmt.Errorf("go list -m all: %w", err)
 		}
 		dec := json.NewDecoder(strings.NewReader(string(out)))
-		var mods []string
+		var mods []goModule
 		for {
 			var m struct {
-				Path string
-				Main bool
+				Path    string
+				Version string
+				Main    bool
 			}
 			if err := dec.Decode(&m); err != nil {
 				if err == io.EOF {
@@ -189,7 +197,7 @@ func (f *Flags) listModules() ([]string, error) {
 				return nil, err
 			}
 			if !m.Main {
-				mods = append(mods, m.Path)
+				mods = append(mods, goModule{m.Path, m.Version})
 			}
 		}
 		return mods, nil
@@ -203,10 +211,10 @@ func (f *Flags) listModules() ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	var mods []string
+	var mods []goModule
 	for _, r := range mf.Require {
 		if !r.Indirect {
-			mods = append(mods, r.Mod.Path)
+			mods = append(mods, goModule{r.Mod.Path, r.Mod.Version})
 		}
 	}
 	return mods, nil
@@ -473,13 +481,13 @@ func (f *Flags) collectGoDeps() []dep {
 		return nil
 	}
 	var deps []dep
-	for _, mod := range mods {
-		owner, repo, err := resolveRepo(mod)
+	for _, m := range mods {
+		owner, repo, err := resolveRepo(m.Path)
 		if err != nil {
-			deps = append(deps, dep{source: SourceGo, label: mod, skip: err.Error()})
+			deps = append(deps, dep{source: SourceGo, label: m.Path, skip: err.Error()})
 			continue
 		}
-		deps = append(deps, dep{source: SourceGo, label: mod, owner: owner, repo: repo})
+		deps = append(deps, dep{source: SourceGo, label: m.Path, owner: owner, repo: repo, version: m.Version})
 	}
 	return deps
 }

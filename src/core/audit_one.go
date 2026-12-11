@@ -112,6 +112,8 @@ func resolveDep(eco, name, version string) (dep, error) {
 		d.owner, d.repo = owner, repo
 		if shaRe.MatchString(version) {
 			d.pinnedSHA = version
+		} else {
+			d.version = version
 		}
 
 	case SourceGHA:

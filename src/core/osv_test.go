@@ -220,3 +220,68 @@ func TestCheckKnownAdvisoryHook(t *testing.T) {
 		t.Fatalf("unpinned hook should skip: %+v", c)
 	}
 }
+
+// osvGoServer answers Go module queries: only example.com/mod 1.2.3 is affected.
+func osvGoServer(t *testing.T, hits *int) {
+	t.Helper()
+	fakeGitHub(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/query" || r.Method != http.MethodPost {
+			http.NotFound(w, r)
+			return
+		}
+		*hits++
+		var q struct {
+			Package struct{ Name, Ecosystem string }
+			Version string
+		}
+		_ = json.NewDecoder(r.Body).Decode(&q)
+		if q.Package.Ecosystem != "Go" || q.Package.Name != "example.com/mod" || q.Version != "1.2.3" {
+			_, _ = w.Write([]byte(`{}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"vulns":[{"id":"GO-2026-0001"}]}`))
+	})
+}
+
+func TestGoModuleAdvisories(t *testing.T) {
+	hits := 0
+	osvGoServer(t, &hits)
+
+	ids, err := goModuleAdvisories("example.com/mod", "v1.2.3")
+	if err != nil || len(ids) != 1 || ids[0] != "GO-2026-0001" {
+		t.Fatalf("affected version: ids=%v err=%v", ids, err)
+	}
+	if ids, err = goModuleAdvisories("example.com/mod", "v1.2.4"); err != nil || len(ids) != 0 {
+		t.Fatalf("unaffected version: ids=%v err=%v", ids, err)
+	}
+	hits = 0
+	for _, v := range []string{"", "v0.0.0-20240101000000-abcdef123456"} {
+		if ids, err = goModuleAdvisories("example.com/mod", v); err != nil || len(ids) != 0 {
+			t.Fatalf("%q: ids=%v err=%v", v, ids, err)
+		}
+	}
+	if hits != 0 {
+		t.Fatalf("OSV queried %d times for versions that name no release", hits)
+	}
+}
+
+func TestCheckKnownAdvisoryGo(t *testing.T) {
+	hits := 0
+	osvGoServer(t, &hits)
+	d := dep{source: SourceGo, label: "example.com/mod", version: "v1.2.3"}
+
+	if c := checkKnownAdvisory(d); c.outcome != checkFail || c.detail != "GO-2026-0001" {
+		t.Fatalf("affected module: %+v", c)
+	}
+	if got := bucket([]checkResult{checkKnownAdvisory(d)}); got != "RISK" {
+		t.Fatalf("bucket = %s, want RISK", got)
+	}
+	d.version = "v1.2.4"
+	if c := checkKnownAdvisory(d); c.outcome != checkPass {
+		t.Fatalf("unaffected module: %+v", c)
+	}
+	d.version = ""
+	if c := checkKnownAdvisory(d); c.outcome != checkSkip {
+		t.Fatalf("no version should skip: %+v", c)
+	}
+}

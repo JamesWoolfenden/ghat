@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"regexp"
 	"strings"
 
 	"github.com/rs/zerolog/log"
@@ -25,6 +26,23 @@ func actionAdvisories(action, ref string) ([]string, error) {
 	return osvQuery(map[string]any{
 		"version": version,
 		"package": map[string]string{"name": ownerRepo(action), "ecosystem": "GitHub Actions"},
+	})
+}
+
+// pseudoVersionRe matches the trailing timestamp-and-commit of a Go
+// pseudo-version, e.g. 0.0.0-20240101000000-abcdef123456.
+var pseudoVersionRe = regexp.MustCompile(`-\d{14}-[0-9a-f]{12}$`)
+
+// goModuleAdvisories asks OSV which advisories affect a version of a Go module.
+// Pseudo-versions and empty versions name no release, so they are not queried.
+func goModuleAdvisories(module, version string) ([]string, error) {
+	v := strings.TrimPrefix(strings.TrimSpace(version), "v")
+	if v == "" || v[0] < '0' || v[0] > '9' || pseudoVersionRe.MatchString(v) {
+		return nil, nil
+	}
+	return osvQuery(map[string]any{
+		"version": v,
+		"package": map[string]string{"name": module, "ecosystem": "Go"},
 	})
 }
 
@@ -137,8 +155,8 @@ func hookDays(repo, rev, token string, days *uint) *uint {
 }
 
 // checkKnownAdvisory flags a dependency pinned to a version or commit that OSV
-// lists as affected by an advisory. GitHub Actions are looked up by version,
-// pre-commit hooks by the commit ghat pinned them to.
+// lists as affected by an advisory. GitHub Actions and Go modules are looked up
+// by version, pre-commit hooks by the commit ghat pinned them to.
 func checkKnownAdvisory(d dep) checkResult {
 	var (
 		ids []string
@@ -150,13 +168,18 @@ func checkKnownAdvisory(d dep) checkResult {
 			return checkResult{"known-advisory", checkSkip, "no version to look up"}
 		}
 		ids, err = actionAdvisories(d.owner+"/"+d.repo, d.pinnedTag)
+	case SourceGo:
+		if d.version == "" {
+			return checkResult{"known-advisory", checkSkip, "no version to look up"}
+		}
+		ids, err = goModuleAdvisories(d.label, d.version)
 	case SourcePreCommit:
 		if d.pinnedSHA == "" {
 			return checkResult{"known-advisory", checkSkip, "no pinned commit to look up"}
 		}
 		ids, err = commitAdvisories(d.pinnedSHA)
 	default:
-		return checkResult{"known-advisory", checkSkip, "not a GitHub Action or pre-commit hook"}
+		return checkResult{"known-advisory", checkSkip, "not a GitHub Action, Go module or pre-commit hook"}
 	}
 	if err != nil {
 		return checkResult{"known-advisory", checkSkip, "lookup failed"}
