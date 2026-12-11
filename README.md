@@ -164,6 +164,7 @@ build-job:
     - [audit](#audit)
     - [org](#org)
     - [pre-commit](#pre-commit)
+  - [Running alongside Renovate](#running-alongside-renovate)
 
 <!--toc:end-->
 
@@ -726,6 +727,33 @@ Each repo is shallow-cloned to a temp dir, swept, and (with `--pr`) pushed to `-
 `--token` falls back to `$GITHUB_TOKEN` / `$GITLAB_TOKEN`. The token needs `repo` scope on GitHub, or `api` + `write_repository` on GitLab. `--offset`/`--limit` let you shard a large org across multiple runs, and `--rate-threshold` pauses before exhausting the GitHub rate limit.
 
 The summary also reports **gaps**: version-pinned installs ghat doesn't yet rewrite (e.g. `go install …@v1.2.3`, `pip install foo==1.0`, `curl …/releases/download/…`) so you can see what's left to lock down by hand.
+
+## Running alongside Renovate
+
+Renovate and ghat both write to the same lines: action SHAs, image digests, pre-commit `rev`s and Terraform versions. They can share a repo, but only if each one has its own job. Otherwise they undo each other's work or let a change through that the other would have stopped.
+
+**What works together:**
+
+- **GitHub Actions.** ghat writes `uses: actions/checkout@<sha> # v4.2.2`. Renovate's [`helpers:pinGitHubActionDigests`](https://docs.renovatebot.com/modules/manager/github-actions/#digest-pinning-and-updating) uses the same format: it reads the trailing comment as the version and updates the SHA and the comment together. A repo pinned by ghat can be kept current by Renovate.
+- **Terraform providers.** ghat pins exact versions, and Renovate bumps an exact version without trouble.
+
+**What clashes:**
+
+- **Moved tags.** Renovate follows the tag in the comment. If `v4.2.2` is moved to a different commit, Renovate opens a digest update PR for the same version and doesn't warn you. That is the change ghat's [tag mutation detection](#tag-mutation-detection) flags. Don't automerge digest-only updates, and check any digest PR against ghat's warning before merging:
+
+  ```json
+  {
+    "packageRules": [
+      { "matchUpdateTypes": ["digest"], "automerge": false }
+    ]
+  }
+  ```
+
+- **Terraform modules.** ghat drops `version` and rewrites the module as `git::...?ref=<sha>`. Renovate's Terraform manager reads git sources by tag, so it has no version to compare a bare SHA against and stops updating that module. Choose one owner per repo: let ghat keep modules pinned (`ghat swipe --update` moves them on), or leave modules on registry versions for Renovate and don't run `swipe`.
+- **Cooldowns.** `--stable N` and Renovate's [`minimumReleaseAge`](https://docs.renovatebot.com/configuration-options/#minimumreleaseage) do the same job. Set them to the same number of days. If they differ, one tool proposes a release the other rejects, and the next `ghat sweep` can rewrite what Renovate just merged. ghat lifts its cooldown when OSV has an advisory against the pinned version, and Renovate's `vulnerabilityAlerts` handling uses rules of its own, so a security fix can still land from one tool before the other.
+- **`actions.lock`.** If a repo has `.github/workflows/actions.lock`, Renovate runs `gh actions-lock`, which turns SHA-pinned `uses:` lines back into plain tags and records the SHAs in the lock file. ghat then pins them again on its next run. Use either the lock file or inline pins, not both.
+
+**A split that works:** ghat runs as a [pre-commit hook](#pre-commit) or CI check and owns pinning and tag-mutation detection. Renovate owns version bumps, with `minimumReleaseAge` set to ghat's `--stable` value and digest-only updates reviewed by a person.
 
 ## Help
 

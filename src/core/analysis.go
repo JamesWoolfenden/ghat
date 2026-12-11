@@ -45,6 +45,22 @@ type WorkflowAnalysis struct {
 	// the workflow, one entry per step across all jobs. Steps with no run:
 	// key (uses: steps) are excluded — see StepAnalysis for those.
 	RunSteps []RunStepAnalysis
+	// DockerSteps lists the uses: docker://image steps, which Steps leaves
+	// out because they pin by digest, not by ref.
+	DockerSteps []DockerStepAnalysis
+	// IsReadAll is true when the top-level permissions: is read-all.
+	IsReadAll bool
+	// Triggers is the sorted list of on: event names.
+	Triggers []string
+	// IsReleaseWorkflow is true for a workflow triggered by release or by a
+	// tag push.
+	IsReleaseWorkflow bool
+	// HasLowTrustTrigger is true when a trigger runs in a context an outsider
+	// can influence (pull_request_target, issue_comment, issues,
+	// workflow_run, discussion, discussion_comment).
+	HasLowTrustTrigger bool
+	// CacheMode is the literal top-level cache-mode: value, "" when unset.
+	CacheMode string
 }
 
 // StepAnalysis describes a single external uses: step.
@@ -77,6 +93,15 @@ type StepAnalysis struct {
 	// ${{ secrets.* }} expression, leaking secret values into the process
 	// environment where they are visible to child processes and debug logs.
 	ExposesSecretInEnv bool
+	// Job is the job key the step belongs to. "" when the step could not
+	// be placed (e.g. the file is not valid YAML).
+	Job string
+	// With holds the step's with: inputs (scalar values as written).
+	With map[string]string
+	// FloatingInputs lists tool-version inputs that install a moving
+	// version even though the action itself may be pinned, e.g.
+	// "version=latest" or "terraform_version (unset)".
+	FloatingInputs []string
 	// Line is the 1-indexed source line of the `uses:` key. 0 when unknown.
 	Line int
 }
@@ -118,6 +143,31 @@ type JobAnalysis struct {
 	// (e.g. "contents" → "read").  When permissions: write-all is set the
 	// map has a single "_all" key with value "write-all".
 	Permissions map[string]string
+	// Needs lists the jobs named in needs:.
+	Needs []string
+	// Pushes is true when a step pushes to the repository or opens a PR
+	// with the checkout's token (git push/commit/tag, gh pr/release
+	// create/upload, or a known push action).
+	Pushes bool
+	// Publishes is true when a step publishes to a registry or a release.
+	Publishes bool
+	// UploadsArtifact / DownloadsArtifact report actions/upload-artifact
+	// and actions/download-artifact steps.
+	UploadsArtifact   bool
+	DownloadsArtifact bool
+	// IsReleaseJob is true when the job builds or ships a release: any job
+	// in a release workflow, a job that publishes or holds id-token: write,
+	// or a job whose uploaded artifact a release job downstream downloads.
+	IsReleaseJob bool
+	// CacheMode is the literal job-level cache-mode: value, "" when unset.
+	CacheMode string
+	// EffectiveCacheMode is the cache-mode GitHub applies to the job: the
+	// job value, else the top-level value, else "default" (GitHub picks
+	// read or write by trigger). It is "expression" for a ${{ }} value and
+	// "inherited" for a workflow_call-only workflow that sets nothing;
+	// CacheModeDeterminable is false for those two.
+	EffectiveCacheMode    string
+	CacheModeDeterminable bool
 	// Line is the 1-indexed source line of the job key. 0 when unknown.
 	Line int
 }
@@ -228,6 +278,37 @@ func AnalyzeWorkflow(filename string, content []byte) WorkflowAnalysis {
 	a.Steps = analyzeSteps(content)
 	a.Jobs = analyzeJobs(content)
 	a.RunSteps = analyzeRunSteps(content)
+
+	f := analyzeWorkflowFacts(content)
+	a.DockerSteps = f.docker
+	a.IsReadAll = f.readAll
+	a.Triggers = f.triggers
+	a.IsReleaseWorkflow = f.release
+	a.HasLowTrustTrigger = f.lowTrust
+	a.CacheMode = f.cacheMode
+	for i := range a.Steps {
+		sf, ok := f.steps[a.Steps[i].Line]
+		if !ok {
+			continue
+		}
+		a.Steps[i].Job = sf.job
+		a.Steps[i].With = sf.with
+		a.Steps[i].FloatingInputs = floatingInputs(a.Steps[i].Action, sf.with)
+	}
+	release := f.releaseJobs()
+	for i := range a.Jobs {
+		name := a.Jobs[i].Name
+		if jf := f.jobs[name]; jf != nil {
+			a.Jobs[i].Needs = jf.needs
+			a.Jobs[i].Pushes = jf.pushes
+			a.Jobs[i].Publishes = jf.publishes
+			a.Jobs[i].UploadsArtifact = jf.uploads
+			a.Jobs[i].DownloadsArtifact = jf.downloads
+			a.Jobs[i].CacheMode = jf.cacheMode
+		}
+		a.Jobs[i].IsReleaseJob = release[name]
+		a.Jobs[i].EffectiveCacheMode, a.Jobs[i].CacheModeDeterminable = f.effectiveCacheMode(name)
+	}
 
 	return a
 }
