@@ -601,6 +601,7 @@ Applies the mechanical workflow hardening fixes that auditors such as [zizmor](h
 
 - adds `persist-credentials: false` to `actions/checkout` steps (jobs that push or open PRs are left alone and reported)
 - adds top-level `cache-mode: none` to release workflows (tag pushes and `release` triggers)
+- adds job-level `cache-mode: none` to a job that publishes (`npm publish`, `vsce publish`, `twine upload`, `cargo publish`, `docker push`, `gh release create`/`upload`, goreleaser, a docker build with `push: true`, and the like) in a workflow that runs on `workflow_dispatch` but is not a release workflow. It is a literal, never an expression, because GitHub does not document whether `cache-mode` accepts one. A job that already sets its own `cache-mode` is left alone
 - reports, without changing, `cache-mode: write` on low-trust triggers and `permissions: read-all` on `pull_request` workflows
 
 ```shell

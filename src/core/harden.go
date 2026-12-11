@@ -129,6 +129,33 @@ func HardenWorkflow(content []byte) ([]byte, HardenResult, error) {
 		}
 	}
 
+	// A workflow that publishes on workflow_dispatch is not a release workflow, so it
+	// got no cache protection. Its publishing jobs get a literal job-level
+	// cache-mode: none (documented, and it overrides any workflow-level value).
+	// Never an expression: GitHub does not document whether one is accepted.
+	if _, dispatch := workflowTriggers(top)["workflow_dispatch"]; dispatch && !isReleaseWorkflow(top) {
+		if jobs := mapValue(top, "jobs"); jobs != nil && jobs.Kind == yaml.MappingNode {
+			for i := 0; i+1 < len(jobs.Content); i += 2 {
+				jobName, job := jobs.Content[i].Value, jobs.Content[i+1]
+				if job.Kind != yaml.MappingNode || mapValue(job, "cache-mode") != nil {
+					continue
+				}
+				steps := mapValue(job, "steps")
+				if steps == nil || steps.Kind != yaml.SequenceNode || !jobPublishes(steps) {
+					continue
+				}
+				if job.Style&yaml.FlowStyle != 0 || len(job.Content) == 0 {
+					res.Reports = append(res.Reports, fmt.Sprintf("job %q publishes on workflow_dispatch but is written in flow style; add cache-mode: none by hand (line %d)", jobName, jobs.Content[i].Line))
+					continue
+				}
+				ins = append(ins, insertion{after: jobs.Content[i].Line, text: []string{
+					strings.Repeat(" ", job.Content[0].Column-1) + "cache-mode: none",
+				}})
+				res.Fixes = append(res.Fixes, fmt.Sprintf("job %q: set cache-mode: none (publishes on workflow_dispatch)", jobName))
+			}
+		}
+	}
+
 	// permissions: read-all -> contents: read, when no job needs more.
 	if p := mapValue(top, "permissions"); p != nil && p.Kind == yaml.ScalarNode && p.Value == "read-all" && p.Tag == "!!str" && p.Style == 0 {
 		if why := needsMoreThanContentsRead(top); why != "" {
@@ -383,6 +410,41 @@ func workflowTriggers(top *yaml.Node) map[string]*yaml.Node {
 		}
 	}
 	return out
+}
+
+var (
+	// publishRunRe matches shell commands that publish to a registry or a release.
+	publishRunRe = regexp.MustCompile(`(?m)\b(?:(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?publish|vsce\s+publish|ovsx\s+publish|twine\s+upload|cargo\s+publish|gem\s+push|docker\s+push|dotnet\s+nuget\s+push|poetry\s+publish|uv\s+publish|flit\s+publish|helm\s+push|goreleaser\s+release|gh\s+release\s+(?:create|upload))\b`)
+	// publishActions are actions whose purpose is publishing.
+	publishActions = []string{
+		"pypa/gh-action-pypi-publish@", "goreleaser/goreleaser-action@", "softprops/action-gh-release@",
+		"ncipollo/release-action@", "JS-DevTools/npm-publish@", "actions/create-release@",
+	}
+)
+
+// jobPublishes reports whether any step publishes an artifact: a known publish
+// command, a publishing action, or docker/build-push-action with push: true.
+func jobPublishes(steps *yaml.Node) bool {
+	for _, s := range steps.Content {
+		if run := mapValue(s, "run"); run != nil && publishRunRe.MatchString(run.Value) {
+			return true
+		}
+		u := mapValue(s, "uses")
+		if u == nil {
+			continue
+		}
+		for _, a := range publishActions {
+			if strings.Contains(u.Value, a) {
+				return true
+			}
+		}
+		if strings.Contains(u.Value, "docker/build-push-action@") {
+			if push := mapValue(mapValue(s, "with"), "push"); push != nil && push.Value == "true" {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // isReleaseWorkflow: triggered by a release or a tag push.

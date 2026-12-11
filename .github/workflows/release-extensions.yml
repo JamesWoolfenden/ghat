@@ -64,6 +64,7 @@ jobs:
           path: bin/ghat-jetbrains.zip
 
   attach:
+    cache-mode: none
     if: github.event_name == 'workflow_dispatch'
     needs: [vscode, jetbrains]
     runs-on: ubuntu-latest

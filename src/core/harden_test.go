@@ -307,3 +307,89 @@ func TestHardenCacheFallbackIsIdempotent(t *testing.T) {
 		t.Fatalf("second run must change nothing:\n%s\n---\n%s", once, twice)
 	}
 }
+
+const dispatchHead = "on:\n  workflow_dispatch:\n  push:\n    branches: [main]\njobs:\n"
+
+func TestHardenJobCacheModeOnDispatchPublisher(t *testing.T) {
+	in := dispatchHead +
+		"  test:\n    runs-on: ubuntu-latest\n    steps:\n      - run: go test ./...\n" +
+		"  publish:\n    runs-on: ubuntu-latest\n    steps:\n      - run: npm publish\n"
+	out, res := mustHarden(t, in)
+	if !strings.Contains(out, "  publish:\n    cache-mode: none\n    runs-on: ubuntu-latest\n") {
+		t.Fatalf("the publishing job must get a job-level cache-mode: none as its first key:\n%s", out)
+	}
+	if strings.Contains(out, "  test:\n    cache-mode") || strings.Count(out, "cache-mode") != 1 {
+		t.Fatalf("only the publishing job may change:\n%s", out)
+	}
+	if !strings.Contains(strings.Join(res.Fixes, "\n"), `job "publish": set cache-mode: none`) {
+		t.Fatalf("fixes = %v", res.Fixes)
+	}
+	if again, res2 := mustHarden(t, out); again != out || len(res2.Fixes) != 0 {
+		t.Fatalf("a second run must change nothing:\n%s\n%v", again, res2.Fixes)
+	}
+}
+
+func TestHardenJobCacheModeRecognisesPublishers(t *testing.T) {
+	publishes := map[string]string{
+		"docker push":       "      - uses: docker/build-push-action@abc\n        with:\n          push: true\n",
+		"goreleaser action": "      - uses: goreleaser/goreleaser-action@abc\n",
+		"pypi action":       "      - uses: pypa/gh-action-pypi-publish@abc\n",
+		"vsce":              "      - run: npx vsce publish\n",
+		"twine":             "      - run: twine upload dist/*\n",
+		"gh release":        "      - run: gh release create v1\n",
+		"gh release upload": "      - run: gh release upload v1 dist/*\n",
+		"cargo":             "      - run: cargo publish\n",
+		"docker push (cmd)": "      - run: docker push ghcr.io/o/r\n",
+	}
+	for name, step := range publishes {
+		in := dispatchHead + "  job:\n    runs-on: ubuntu-latest\n    steps:\n" + step
+		if out, _ := mustHarden(t, in); !strings.Contains(out, "  job:\n    cache-mode: none\n") {
+			t.Errorf("%s: a publishing job was not given cache-mode:\n%s", name, out)
+		}
+	}
+	quiet := map[string]string{
+		"docker build only":    "      - uses: docker/build-push-action@abc\n        with:\n          push: false\n",
+		"docker no push key":   "      - uses: docker/build-push-action@abc\n",
+		"plain build and test": "      - run: go build ./... && go test ./...\n",
+		"npm install":          "      - run: npm ci && npm test\n",
+	}
+	for name, step := range quiet {
+		in := dispatchHead + "  job:\n    runs-on: ubuntu-latest\n    steps:\n" + step
+		if out, _ := mustHarden(t, in); strings.Contains(out, "cache-mode") {
+			t.Errorf("%s: a job that does not publish was changed:\n%s", name, out)
+		}
+	}
+}
+
+func TestHardenJobCacheModeLeavesOtherWorkflowsAndSettingsAlone(t *testing.T) {
+	publish := "  publish:\n    runs-on: ubuntu-latest\n    steps:\n      - run: npm publish\n"
+	cases := map[string]string{
+		"no workflow_dispatch": "on:\n  push:\n    branches: [main]\njobs:\n" + publish,
+		"job sets its own":     dispatchHead + "  publish:\n    cache-mode: write\n    runs-on: ubuntu-latest\n    steps:\n      - run: npm publish\n",
+		// a release workflow is covered by the top-level setting, not per job
+		"release workflow": "on:\n  workflow_dispatch:\n  release:\n    types: [published]\njobs:\n" + publish,
+	}
+	for name, in := range cases {
+		out, _ := mustHarden(t, in)
+		if name == "release workflow" {
+			if strings.Contains(out, "  publish:\n    cache-mode") || !strings.Contains(out, "cache-mode: none\n\njobs:") {
+				t.Errorf("%s: want the top-level setting only:\n%s", name, out)
+			}
+			continue
+		}
+		if out != in {
+			t.Errorf("%s: the workflow was changed:\n%s", name, out)
+		}
+	}
+}
+
+func TestHardenJobCacheModeFlowStyleJobIsReported(t *testing.T) {
+	in := dispatchHead + "  publish: {runs-on: ubuntu-latest, steps: [{run: npm publish}]}\n"
+	out, res := mustHarden(t, in)
+	if out != in {
+		t.Fatalf("a flow-style job must be left exactly as written:\n%s", out)
+	}
+	if !strings.Contains(strings.Join(res.Reports, "\n"), "flow style") {
+		t.Fatalf("reports = %v", res.Reports)
+	}
+}
