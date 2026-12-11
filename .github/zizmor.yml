@@ -1,0 +1,5 @@
+rules:
+  artipacked:
+    ignore:
+      # the ghat sweep pushes a branch via create-pull-request, so it needs the persisted token
+      - ghat.yml:18

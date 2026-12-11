@@ -52,6 +52,7 @@ repos:
           types:
             - yaml
           always_run: true
+          pass_filenames: false
           description: upgrade action dependencies
         - id: ghat-go-sift
           name: sift
@@ -60,6 +61,7 @@ repos:
           types:
             - yaml
           always_run: true
+          pass_filenames: false
           description: upgrade action dependencies
       repo: local
     - hooks:

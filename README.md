@@ -26,7 +26,7 @@ Renovate and Dependabot are good at keeping dependencies up to date through pull
 
 - **Terraform modules pinned to a commit.** A registry `version = "0.3.12"` is a pointer the publisher can move. Ghat rewrites it as a `git::` source pinned to a commit SHA, and pins providers to exact versions ([example](#terraform-modules)).
 - **Moved-tag detection.** If a tag you already pinned now points to a different commit, ghat warns you. That is how the tj-actions/changed-files compromise worked ([details](#tag-mutation-detection)).
-- **A release cooldown with no bot.** `--stable N` only accepts action releases that are at least N days old, and it works the same in a local run, a pre-commit hook or CI.
+- **A release cooldown with no bot.** `--stable N` only accepts releases that are at least N days old, across Actions, Terraform modules and providers, pre-commit hooks, submodules and images, and it works the same in a local run, a pre-commit hook or CI. A known security advisory on your pinned version lifts the cooldown so the fix is not delayed.
 - **More than GitHub Actions.** It also covers GitLab CI images, Kubernetes manifests, Dockerfiles and pre-commit hooks, from one command.
 - **Runs anywhere.** Use it locally, as a pre-commit hook, as a GitHub Action, or across a whole org in one go with [`ghat org`](#org).
 - **Risk scoring.** [`ghat audit`](#audit) flags stale or risky dependencies before you pin them.
@@ -288,6 +288,21 @@ I got you covered:
 ```bash
 $ghat swot -d . --stable 14
 ```
+
+The cooldown applies to every pinner, using each source's own publish date:
+
+| pinner | date used |
+| --- | --- |
+| `swot`, `swipe`, `sift`, `sub` (GitHub) | commit date of the tag |
+| `shake` | the Terraform Registry `published-at` of the version |
+| `kube`, `dock`, `stun` (image with no tag) | the image build date of each candidate tag |
+| `org` | `--stable N`, passed to every repo |
+
+If a date can't be found the item is skipped with a warning, never pinned to the newest version. Not covered: hooks and submodules hosted outside GitHub, and images with an explicit tag (those are re-pinned to a digest, not upgraded).
+
+##### Security fixes skip the cooldown
+
+A cooldown that delays every update also delays security fixes. For GitHub Actions, ghat asks [OSV](https://osv.dev) whether your currently pinned version has a known advisory. If it does, the cooldown is lifted for that action, the latest release is used, and the advisory IDs are logged. If OSV can't be reached the normal cooldown applies. This only runs when `--stable` is set.
 
 #### Excluding paths
 
@@ -578,7 +593,7 @@ ghat is not a general auditor. Run zizmor for a full audit and use `ghat harden`
 
 ### audit
 
-Scores each of your dependencies as a supply-chain risk. Reads go.mod, `.github/workflows/`, `.pre-commit-config.yaml`, and Terraform module sources, resolves each to its GitHub repo, then runs six checks against that repo and buckets it as `ok`, `STALE`, or `RISK`. Exits 1 if any `RISK` deps are found.
+Scores each of your dependencies as a supply-chain risk. Reads go.mod, `.github/workflows/`, `.pre-commit-config.yaml`, and Terraform module sources, resolves each to its GitHub repo, then runs the checks below against that repo and buckets it as `ok`, `STALE`, or `RISK`. Exits 1 if any `RISK` deps are found.
 
 ```shell
 ghat audit -d .
@@ -607,6 +622,7 @@ Checks (✓ pass / ✗ fail / - n/a):
 | --- | --- | --- |
 | `ci-pinned` | RISK | the dep's own workflows pin every `uses:` to a SHA |
 | `permissions` | RISK | every workflow declares a top-level `permissions:` block (no default write-all) |
+| `known-advisory` | RISK | the version you pinned has no advisory on [OSV](https://osv.dev) (GitHub Actions only; skipped when there is no version tag) |
 | `dangerous-trigger` | RISK | no `pull_request_target` + PR-head checkout, no `${{ github.event.* }}` in `run:` |
 | `signed-pin` | STALE | the SHA you pinned is a signed/verified commit — catches account takeover, not malicious maintainers |
 | `maintained` | STALE | a release or push in the last 365 days |
