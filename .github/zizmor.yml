@@ -3,3 +3,11 @@ rules:
     ignore:
       # the ghat sweep pushes a branch via create-pull-request, so it needs the persisted token
       - ghat.yml:18
+  self-repository:
+    ignore:
+      # this job tests the action from the checkout; $/ cannot load an action checked out at runtime
+      - pr.yml:56
+  use-trusted-publishing:
+    ignore:
+      # `npm run publish` runs vsce, which publishes to the VS Code Marketplace with a PAT; it is not a registry publish
+      - release.yml:109

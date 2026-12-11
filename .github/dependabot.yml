@@ -1,29 +1,40 @@
 version: 2
 # Security updates only: open-pull-requests-limit: 0 stops routine version-bump PRs.
 # Version pinning of actions/images is handled by ghat itself.
+# cooldown delays version updates only; security updates are not held back by it.
 updates:
   - package-ecosystem: gomod
     directory: /
     schedule:
       interval: weekly
     open-pull-requests-limit: 0
+    cooldown:
+      default-days: 7
   - package-ecosystem: npm
     directory: /editors/vscode
     schedule:
       interval: weekly
     open-pull-requests-limit: 0
+    cooldown:
+      default-days: 7
   - package-ecosystem: gradle
     directory: /editors/jetbrains
     schedule:
       interval: weekly
     open-pull-requests-limit: 0
+    cooldown:
+      default-days: 7
   - package-ecosystem: docker
     directory: /
     schedule:
       interval: weekly
     open-pull-requests-limit: 0
+    cooldown:
+      default-days: 7
   - package-ecosystem: github-actions
     directory: /
     schedule:
       interval: weekly
     open-pull-requests-limit: 0
+    cooldown:
+      default-days: 7
