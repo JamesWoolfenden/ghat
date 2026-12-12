@@ -12,6 +12,7 @@
 [![Github All Releases](https://img.shields.io/github/downloads/jameswoolfenden/ghat/total.svg)](https://github.com/JamesWoolfenden/ghat/releases)
 [![codecov](https://codecov.io/gh/JamesWoolfenden/ghat/graph/badge.svg?token=P9V791WMRE)](https://codecov.io/gh/JamesWoolfenden/ghat)
 [![OpenSSF Scorecard](https://api.securityscorecards.dev/projects/github.com/JamesWoolfenden/ghat/badge)](https://securityscorecards.dev/viewer/?uri=github.com/JamesWoolfenden/ghat)
+[![OpenSSF Best Practices](https://www.bestpractices.dev/projects/12800/badge)](https://www.bestpractices.dev/projects/12800)
 
 Ghat pins everything your pipelines pull in to an immutable reference: **Terraform modules and providers**, GitHub Actions, GitLab CI and Kubernetes images, and pre-commit hooks. It runs as one binary, with no bot or hosted service.
 
