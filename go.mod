@@ -1,6 +1,8 @@
 module github.com/jameswoolfenden/ghat
 
-go 1.27.5
+go 1.26.12
+
+toolchain go1.27.5
 
 require (
 	github.com/go-git/go-billy/v5 v5.9.2

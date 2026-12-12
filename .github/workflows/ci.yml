@@ -42,10 +42,11 @@ jobs:
         if: runner.os == 'Linux'
         shell: bash
         run: |
-          want=$(awk '/^go /{print $2}' go.mod)
+          # The toolchain line is the Go we build with; without one, the go line.
+          want=$(awk '/^toolchain go/{t=substr($2,3)} /^go /{g=$2} END{print (t != "" ? t : g)}' go.mod)
           have=$(grep -oE '^FROM golang:[0-9]+\.[0-9]+(\.[0-9]+)?' Dockerfile | head -1 | sed 's/.*golang://')
           if [ "$want" != "$have" ]; then
-            echo "Dockerfile builds with Go '$have' but go.mod requires '$want'" >&2
+            echo "Dockerfile builds with Go '$have' but go.mod's toolchain is '$want'" >&2
             exit 1
           fi
 
