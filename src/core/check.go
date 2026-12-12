@@ -32,7 +32,11 @@ func (f *Flags) collectEntries() error {
 	}
 
 	if f.Exclude != "" {
-		f.Entries, err = filterExcluded(f.Entries, f.Exclude)
+		root := f.Directory
+		if f.File != "" {
+			root = "."
+		}
+		f.Entries, err = filterExcluded(f.Entries, root, f.Exclude)
 		if err != nil {
 			return &invalidExcludePatternError{pattern: f.Exclude, err: err}
 		}

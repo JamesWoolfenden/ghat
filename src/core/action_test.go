@@ -2,6 +2,8 @@ package core
 
 import (
 	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -85,7 +87,7 @@ func TestFilterExcluded(t *testing.T) {
 		"module.tf",
 	}
 
-	got, err := filterExcluded(entries, "^tests/fixtures/")
+	got, err := filterExcluded(entries, "", "^tests/fixtures/")
 	if err != nil {
 		t.Fatalf("filterExcluded() error = %v", err)
 	}
@@ -100,7 +102,7 @@ func TestFilterExcluded(t *testing.T) {
 		}
 	}
 
-	if _, err := filterExcluded(entries, "(("); err == nil {
+	if _, err := filterExcluded(entries, "", "(("); err == nil {
 		t.Error("filterExcluded() with invalid regex: want error, got nil")
 	}
 }
@@ -183,5 +185,32 @@ func TestExecuteAction(t *testing.T) {
 				t.Errorf("executeAction() error = %v, wantErr %v", err, tt.wantErr)
 			}
 		})
+	}
+}
+
+// GetFiles returns files below the top level as absolute paths; an anchored
+// --exclude pattern must still match them relative to the scan root.
+func TestFilterExcluded_NestedFromGetFiles(t *testing.T) {
+	dir := t.TempDir()
+	for _, p := range []string{"tests/fixtures/ci.yml", ".github/workflows/ci.yml", "main.tf"} {
+		full := filepath.Join(dir, p)
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f := &Flags{Directory: dir, Exclude: "^tests/fixtures/"}
+	if err := f.collectEntries(); err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range f.Entries {
+		if strings.Contains(filepath.ToSlash(e), "tests/fixtures/") {
+			t.Errorf("excluded path kept: %s", e)
+		}
+	}
+	if len(f.Entries) != 2 {
+		t.Errorf("entries = %v, want 2", f.Entries)
 	}
 }

@@ -49,7 +49,10 @@ func (f *Flags) Action(action string) error {
 }
 
 // filterExcluded drops entries whose forward-slashed path matches pattern.
-func filterExcluded(entries []string, pattern string) ([]string, error) {
+// The pattern is tried against the path relative to root (so ^tests/fixtures/
+// works however deep GetFiles went, since it returns nested files as absolute
+// paths) and against the path as given.
+func filterExcluded(entries []string, root, pattern string) ([]string, error) {
 	re, err := regexp.Compile(pattern)
 	if err != nil {
 		return nil, err
@@ -57,7 +60,11 @@ func filterExcluded(entries []string, pattern string) ([]string, error) {
 
 	filtered := make([]string, 0, len(entries))
 	for _, entry := range entries {
-		if !re.MatchString(filepath.ToSlash(entry)) {
+		rel := entry
+		if root != "" {
+			rel = relTo(root, entry)
+		}
+		if !re.MatchString(filepath.ToSlash(rel)) && !re.MatchString(filepath.ToSlash(entry)) {
 			filtered = append(filtered, entry)
 		}
 	}
