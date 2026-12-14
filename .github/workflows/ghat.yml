@@ -16,11 +16,11 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: JamesWoolfenden/ghat@99fde985109d31d6fe6be1ba6354c0f64ef60018 # v0.1.62
+      - uses: JamesWoolfenden/ghat@dbd22f453a6498ac12628c681df14886f29413fa # v0.1.63
         with:
           directory: .
           # example/lsp holds deliberately bad demo workflows; leave them as-is.
-          exclude: /example/
+          exclude: ^example/
       - uses: peter-evans/create-pull-request@3ffccacd46053766916f087ce41d627c0b8cf2d1 # v8.1.3
         with:
           commit-message: "chore(ghat): pin dependencies to immutable refs"

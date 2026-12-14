@@ -47,7 +47,7 @@ repos:
         - id: ghat-go
           name: ghat
           # example/lsp holds deliberately bad demo workflows; leave them as-is.
-          entry: ghat swot -d . --continue-on-error --exclude /example/
+          entry: ghat swot -d . --continue-on-error --exclude ^example/
           language: golang
           types:
             - yaml
