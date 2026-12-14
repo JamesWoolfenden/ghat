@@ -22,6 +22,8 @@ permissions:
 
 jobs:
   vscode:
+    # The attach job ships this artifact, so this job must never restore from the cache.
+    cache-mode: none
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -31,10 +33,9 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '22'
-          # No cache when building release artifacts (workflow_dispatch feeds
-          # the attach job): a poisoned cache would alter the shipped .vsix.
-          cache: ${{ github.event_name != 'workflow_dispatch' && 'npm' || '' }}
-          cache-dependency-path: editors/vscode/package-lock.json
+          # No cache when building release artifacts: a poisoned cache would alter
+          # the shipped .vsix. cache-mode: none enforces it; this keeps linters agreeing.
+          package-manager-cache: false
       - run: make vsix
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -42,6 +43,7 @@ jobs:
           path: bin/ghat.vsix
 
   jetbrains:
+    cache-mode: none
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -55,7 +57,7 @@ jobs:
       - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
         with:
           # Same reasoning as above, for the JetBrains plugin zip.
-          cache-disabled: ${{ github.event_name == 'workflow_dispatch' }}
+          cache-disabled: true
       - uses: gradle/wrapper-validation-action@f9c9c575b8b21b6485636a91ffecd10e558c62f6 # v3.5.0
       - run: make jetbrains-ext
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

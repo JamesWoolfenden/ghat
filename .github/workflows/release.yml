@@ -45,9 +45,9 @@ jobs:
       - uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
         name: Run GoReleaser
         with:
-          # Bound to v2.x so a v3 breaking release can't silently change builds.
-          # For a fully immutable pin, set an exact version (e.g. '2.7.0').
-          version: '~> v2'
+          # Exact release, so a new goreleaser can't change builds unreviewed;
+          # ghat and Dependabot move it deliberately.
+          version: v2.20.6
           args: release --clean
         env:
           GOTOOLCHAIN: auto
@@ -84,6 +84,9 @@ jobs:
           repository: jameswoolfenden/ghat
           short-description: ${{ github.event.repository.description }}
           readme-filepath: ./README.md
+  # holden:ignore:HLD_CI_016 vsce publish --oidc exchanges the job's OIDC token for a
+  # short-lived Marketplace credential (trusted publishing); holden has no rule that
+  # recognises vsce as an id-token consumer.
   publish-vsix:
     permissions:
       contents: read
