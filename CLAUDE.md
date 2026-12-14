@@ -43,6 +43,23 @@ type JobAnalysis struct {
 }
 ```
 
+### Exploit-pattern facts (issue #74)
+
+`AnalyzeWorkflow` also reports the facts behind four Black Hat Europe 2026
+exploit patterns. ghat only supplies facts; the rules live in holden.
+
+| Pattern | Facts |
+|---|---|
+| Taint through outputs | `StepAnalysis`/`RunStepAnalysis`: `ID`, `ReadsUntrusted`, `WritesOutput`, `OutputRefs` (`steps.*.outputs.*`, `needs.*.outputs.*`); `JobAnalysis.Outputs` (`[]JobOutput` with the step ids each feeds from) |
+| `issue_comment` gates | `If Condition` (`Expr`, `RefsPullRequest`, `ChecksAuthorAssociation`) on jobs and both step types; `WorkflowAnalysis.IssueCommentTypes` (empty = none declared, so `edited` is live) |
+| `pull_request_target` checkout then interpreter | `StepAnalysis.ChecksOutPRHead` (ref/repository points at the PR head, merge ref, `github.head_ref` or a `workflow_run` head); `RunStepAnalysis.AfterPRHeadCheckout` |
+| `workflow_run` artifact chains | `WorkflowAnalysis.Name`, `WorkflowRunWorkflows`, `ArtifactSteps` (`ArtifactStepAnalysis`: upload or download, name, pattern, run-id, github-token) for a repo-level join |
+
+`ReadsUntrusted` uses the same definition as `findRunInjection`
+(`github.event.*`, `github.head_ref`, and `inputs.*` on `workflow_dispatch`,
+`workflow_call` or `issue_comment` workflows) and looks at the step's own
+script, `env:` and `with:` values. The code is in `src/core/analysis_exploit.go`.
+
 ### Functions
 
 ```go

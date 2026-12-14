@@ -61,6 +61,20 @@ type WorkflowAnalysis struct {
 	HasLowTrustTrigger bool
 	// CacheMode is the literal top-level cache-mode: value, "" when unset.
 	CacheMode string
+	// Name is the top-level name: of the workflow, "" when unset. A
+	// workflow_run trigger refers to its source workflows by this name.
+	Name string
+	// IssueCommentTypes is the on.issue_comment.types list as written. Empty
+	// when no types are declared, in which case GitHub runs the workflow for
+	// created, edited and deleted comments.
+	IssueCommentTypes []string
+	// WorkflowRunWorkflows is the on.workflow_run.workflows list: the names
+	// of the workflows whose completion triggers this one.
+	WorkflowRunWorkflows []string
+	// ArtifactSteps lists every actions/upload-artifact and
+	// actions/download-artifact step, so a repo-level pass can join an
+	// uploading workflow to the workflow_run workflow that downloads it.
+	ArtifactSteps []ArtifactStepAnalysis
 }
 
 // StepAnalysis describes a single external uses: step.
@@ -104,6 +118,25 @@ type StepAnalysis struct {
 	FloatingInputs []string
 	// Line is the 1-indexed source line of the `uses:` key. 0 when unknown.
 	Line int
+	// ID is the step's id:, "" when unset.
+	ID string
+	// If is the step's if: condition.
+	If Condition
+	// ReadsUntrusted is true when the step's with: values or env: reference
+	// an attacker-controllable context (github.event.*, github.head_ref,
+	// and inputs.* where a commenter or caller can supply them).
+	ReadsUntrusted bool
+	// WritesOutput is true when the step sets a step output, e.g. a
+	// github-script step whose script calls setOutput.
+	WritesOutput bool
+	// OutputRefs lists the steps.<id>.outputs.<name> and
+	// needs.<job>.outputs.<name> expressions the step interpolates in its
+	// with: values or env:.
+	OutputRefs []string
+	// ChecksOutPRHead is true for an actions/checkout step whose ref: or
+	// repository: points at the pull request head or merge ref (or a
+	// workflow_run head), i.e. at code an outsider controls.
+	ChecksOutPRHead bool
 }
 
 // RunStepAnalysis describes a single inline run: shell-script step, as
@@ -119,6 +152,25 @@ type RunStepAnalysis struct {
 	Run string
 	// Line is the 1-indexed source line of the `run:` key.
 	Line int
+	// ID is the step's id:, "" when unset.
+	ID string
+	// If is the step's if: condition.
+	If Condition
+	// ReadsUntrusted is true when the script or the step's env: values
+	// reference an attacker-controllable context (github.event.*,
+	// github.head_ref, and inputs.* where a commenter or caller can supply
+	// them). A script that reads the value through an env var counts.
+	ReadsUntrusted bool
+	// WritesOutput is true when the script writes to $GITHUB_OUTPUT.
+	WritesOutput bool
+	// OutputRefs lists the steps.<id>.outputs.<name> and
+	// needs.<job>.outputs.<name> expressions the step interpolates in its
+	// script or env:.
+	OutputRefs []string
+	// AfterPRHeadCheckout is true when an earlier step in the same job
+	// checks out the pull request head (see StepAnalysis.ChecksOutPRHead),
+	// so this script runs next to code an outsider controls.
+	AfterPRHeadCheckout bool
 }
 
 // JobAnalysis describes a single job in the workflow.
@@ -170,6 +222,11 @@ type JobAnalysis struct {
 	CacheModeDeterminable bool
 	// Line is the 1-indexed source line of the job key. 0 when unknown.
 	Line int
+	// If is the job's if: condition.
+	If Condition
+	// Outputs lists the job's outputs: mappings, sorted by name, with the
+	// step outputs each one is built from.
+	Outputs []JobOutput
 }
 
 var (
@@ -286,6 +343,7 @@ func AnalyzeWorkflow(filename string, content []byte) WorkflowAnalysis {
 	a.IsReleaseWorkflow = f.release
 	a.HasLowTrustTrigger = f.lowTrust
 	a.CacheMode = f.cacheMode
+	a.applyExploitFacts(content)
 	for i := range a.Steps {
 		sf, ok := f.steps[a.Steps[i].Line]
 		if !ok {
