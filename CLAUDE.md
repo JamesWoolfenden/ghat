@@ -55,6 +55,21 @@ exploit patterns. ghat only supplies facts; the rules live in holden.
 | `pull_request_target` checkout then interpreter | `StepAnalysis.ChecksOutPRHead` (ref/repository points at the PR head, merge ref, `github.head_ref` or a `workflow_run` head); `RunStepAnalysis.AfterPRHeadCheckout` |
 | `workflow_run` artifact chains | `WorkflowAnalysis.Name`, `WorkflowRunWorkflows`, `ArtifactSteps` (`ArtifactStepAnalysis`: upload or download, name, pattern, run-id, github-token) for a repo-level join |
 
+Also on the facts:
+- `RunStepAnalysis.ChecksOutPRHead`: the script fetches or checks out the PR's code itself (`gh pr checkout`, `git fetch ... pull/...`); later steps get `AfterPRHeadCheckout`.
+- `JobAnalysis.LocalActionAfterPRHeadCheckout`: a `uses: ./...` local action runs after a PR-head checkout (local actions are not in `Steps`).
+- `ScriptOutputRefs` (both step types): the output references written into the `run:` script or github-script `script:` itself, excluding those passed through `env:` (the safe form). `StepAnalysis.ScriptUntrusted`: an untrusted expression written directly into github-script `script:`.
+- `HasDangerousTrigger` now also fires on `pull_request_target` (any `on:` form, via `Triggers`) with any `ChecksOutPRHead` step; the old regex missed `on: pull_request_target` and `on: [pull_request_target]`.
+- `JobAnalysis.Secrets`: secret names the job references anywhere, sorted, plus `inherit` for `secrets: inherit`; `GITHUB_TOKEN` is left out (permissions govern it).
+
+### MCP client configs (`src/core/analysis_mcp.go`)
+
+`IsMCPConfig(path)` and `AnalyzeMCPConfig(content) []MCPServerAnalysis` expose the config
+reading behind `ghat audit`'s MCP check: per server the key (`mcpServers` or VS Code's
+`servers`), `Type`, derived `Transport` (stdio/http/sse), `Command`/`Args`, `URL` (`url` or
+Gemini's `httpUrl`), `Env` and `Headers` as written, `Runner`/`MutableRef` from the pin check,
+and a best-effort `Line`. Static only; holden builds its MCP rules on it.
+
 `ReadsUntrusted` uses the same definition as `findRunInjection`
 (`github.event.*`, `github.head_ref`, and `inputs.*` on `workflow_dispatch`,
 `workflow_call` or `issue_comment` workflows) and looks at the step's own
