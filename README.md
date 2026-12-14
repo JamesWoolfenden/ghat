@@ -168,6 +168,7 @@ build-job:
     - [org](#org)
     - [pre-commit](#pre-commit)
   - [Editor integration](#editor-integration)
+  - [What's new](#whats-new)
   - [JSON output](#json-output)
   - [Running alongside Renovate](#running-alongside-renovate)
 
@@ -875,6 +876,10 @@ jobs:
 - **Neovim, Helix, Zed** and the JetBrains Community Edition work through their own LSP clients.
 
 Diagnostics, quick fixes and per-editor setup are in [docs/editor-integration.md](docs/editor-integration.md).
+
+## What's new
+
+What changed in each release and why, from `v0.1.61` on: [docs/whats-new.md](docs/whats-new.md).
 
 ## JSON output
 
