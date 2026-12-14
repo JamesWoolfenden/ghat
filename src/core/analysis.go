@@ -3,6 +3,7 @@ package core
 import (
 	"bytes"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 
@@ -133,6 +134,14 @@ type StepAnalysis struct {
 	// needs.<job>.outputs.<name> expressions the step interpolates in its
 	// with: values or env:.
 	OutputRefs []string
+	// ScriptOutputRefs is the subset of OutputRefs written into an
+	// actions/github-script step's script:, where the expanded value runs as
+	// JavaScript. A reference passed through env: is not in it.
+	ScriptOutputRefs []string
+	// ScriptUntrusted is the first attacker-controllable expression
+	// (github.event.*, github.head_ref, ...) written directly into an
+	// actions/github-script script:, "" when there is none.
+	ScriptUntrusted string
 	// ChecksOutPRHead is true for an actions/checkout step whose ref: or
 	// repository: points at the pull request head or merge ref (or a
 	// workflow_run head), i.e. at code an outsider controls.
@@ -167,6 +176,13 @@ type RunStepAnalysis struct {
 	// needs.<job>.outputs.<name> expressions the step interpolates in its
 	// script or env:.
 	OutputRefs []string
+	// ScriptOutputRefs is the subset of OutputRefs written into the run:
+	// script itself, where the shell sees the expanded value. A reference
+	// passed through env: is not in it.
+	ScriptOutputRefs []string
+	// ChecksOutPRHead is true when the script fetches or checks out the pull
+	// request's code itself (gh pr checkout, or git fetch of a pull/... ref).
+	ChecksOutPRHead bool
 	// AfterPRHeadCheckout is true when an earlier step in the same job
 	// checks out the pull request head (see StepAnalysis.ChecksOutPRHead),
 	// so this script runs next to code an outsider controls.
@@ -227,6 +243,15 @@ type JobAnalysis struct {
 	// Outputs lists the job's outputs: mappings, sorted by name, with the
 	// step outputs each one is built from.
 	Outputs []JobOutput
+	// Secrets lists the secret names the job references anywhere (env,
+	// with, run, if, container and services credentials), sorted, plus
+	// "inherit" for a reusable-workflow call with secrets: inherit.
+	// GITHUB_TOKEN is not listed; permissions: governs it.
+	Secrets []string
+	// LocalActionAfterPRHeadCheckout is true when a local action
+	// (uses: ./...) runs after a step that checks out the pull request head,
+	// so the job runs action code the pull request supplies.
+	LocalActionAfterPRHeadCheckout bool
 }
 
 var (
@@ -344,6 +369,31 @@ func AnalyzeWorkflow(filename string, content []byte) WorkflowAnalysis {
 	a.HasLowTrustTrigger = f.lowTrust
 	a.CacheMode = f.cacheMode
 	a.applyExploitFacts(content)
+
+	// The pull_request_target checkout check above only matches ref:
+	// ${{ github.event.pull_request... }} within a few lines of the checkout.
+	// ChecksOutPRHead also covers github.head_ref, refs/pull/..., a fork
+	// repository:, gh pr checkout and git fetch of a pull/ ref, and Triggers
+	// sees the scalar and list forms (on: pull_request_target) that the
+	// "pull_request_target:" regex misses.
+	if !a.HasDangerousTrigger && slices.Contains(a.Triggers, "pull_request_target") {
+		line := 0
+		for _, st := range a.Steps {
+			if st.ChecksOutPRHead && (line == 0 || st.Line < line) {
+				line = st.Line
+			}
+		}
+		for _, r := range a.RunSteps {
+			if r.ChecksOutPRHead && (line == 0 || r.Line < line) {
+				line = r.Line
+			}
+		}
+		if line > 0 {
+			a.HasDangerousTrigger = true
+			a.DangerousTriggerDesc = filename + ": pull_request_target with PR head checkout"
+			a.DangerousTriggerLine = line
+		}
+	}
 	for i := range a.Steps {
 		sf, ok := f.steps[a.Steps[i].Line]
 		if !ok {
