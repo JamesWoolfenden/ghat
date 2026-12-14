@@ -35,8 +35,13 @@ can authenticate.
 
 ## VS Code
 
-Install the **ghat** extension (`make vsix` builds `bin/ghat.vsix`;
-install via `Extensions → … → Install from VSIX`).
+Install [**ghat — CI Supply-Chain Linter**](https://marketplace.visualstudio.com/items?itemName=jameswoolfenden.ghat)
+from the Marketplace (search for *ghat* in the Extensions view, or run
+`code --install-extension jameswoolfenden.ghat`). It is published on each
+release.
+
+To install from a file instead, `make vsix` builds `bin/ghat.vsix`; install it
+via `Extensions → … → Install from VSIX`.
 
 Settings:
 

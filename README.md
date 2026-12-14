@@ -167,6 +167,7 @@ build-job:
     - [check](#check)
     - [org](#org)
     - [pre-commit](#pre-commit)
+  - [Editor integration](#editor-integration)
   - [JSON output](#json-output)
   - [Running alongside Renovate](#running-alongside-renovate)
 
@@ -335,7 +336,9 @@ Use `--exclude` with a regex to skip scanned paths — useful in pre-commit hook
 $ghat swot -d . --exclude '^tests/fixtures/'
 ```
 
-`--exclude` is available on `swot`, `swipe`, `shake`, `sift`, `kube`, `dock`, `sub`, `all`, and `audit`.
+`--exclude` is available on `swot`, `swipe`, `shake`, `sift`, `kube`, `dock`, `sub`, `all`, `audit` and `check`.
+
+The pattern is matched against the path relative to the scan root (for example `example/lsp/ci.yml`), so anchor it as `^example/`. A pattern with a leading slash, such as `/example/`, never matches.
 
 #### Tag mutation detection
 
@@ -728,6 +731,7 @@ Any `RISK` makes the command exit non-zero. `yarn.lock`, `pnpm-lock.yaml`, `uv.l
 ghat check -d .                      # online checks, table output
 ghat check -d . --offline            # static checks only, no network requests
 ghat check -d . --stable 7           # also flag pins committed in the last 7 days
+ghat check -d . --exclude '^example/' # skip paths, e.g. deliberately bad demo files
 ghat check -d . --sarif > ghat.sarif # SARIF 2.1.0 for code scanning
 ghat --json check -d .               # one JSON report on stdout
 ```
@@ -861,6 +865,16 @@ jobs:
           name: ghat-watch
           path: ghat-watch.json
 ```
+
+## Editor integration
+
+`ghat lsp` is a language server that flags unpinned actions, images and pre-commit revs, missing `permissions:` blocks and dangerous triggers as you type, with quick fixes that pin them.
+
+- **VS Code:** install [ghat — CI Supply-Chain Linter](https://marketplace.visualstudio.com/items?itemName=jameswoolfenden.ghat) from the Marketplace, or run `code --install-extension jameswoolfenden.ghat`. It needs the `ghat` binary on your `PATH`. To install from a file instead, `make vsix` builds `bin/ghat.vsix`.
+- **JetBrains:** `make jetbrains-ext` builds `bin/ghat-jetbrains.zip`, which you install from disk.
+- **Neovim, Helix, Zed** and the JetBrains Community Edition work through their own LSP clients.
+
+Diagnostics, quick fixes and per-editor setup are in [docs/editor-integration.md](docs/editor-integration.md).
 
 ## JSON output
 
