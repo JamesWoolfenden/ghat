@@ -688,6 +688,18 @@ Then register the same public key as a **signing** key (separate from auth):
 Third-party deps failing `signed-pin` aren't yours to fix — that's why the
 check is STALE, not RISK.
 
+#### MCP server configs
+
+An MCP server launched as `npx -y some-server` or `uvx some-server` fetches whatever is newest on every start, so the config pins nothing. `audit` reads the MCP client configs checked into your repo (`.mcp.json`, `.vscode/mcp.json`, `.cursor/mcp.json`, `claude_desktop_config.json` and `.gemini/settings.json`; copies under `node_modules` and `vendor` are skipped) and lists each server that starts from a mutable reference under `local unpinned installs`, with the file, the server name and the package or image:
+
+| runner | flagged when |
+| --- | --- |
+| `npx`, `bunx`, `pnpm dlx`, `yarn dlx` | the package has no exact version (none, `@latest`, `@next`, a range such as `@1` or `@^1.2.0`), or a git spec has no `#<commit>` |
+| `uvx`, `uv tool run`, `pipx run` | the package has no `==` version (`pkg@1.2.3` also counts as pinned) |
+| `docker run`, `podman run` | the image has no `@sha256:` digest |
+
+A launch through `cmd /c npx ...` is read as `npx`. Servers reached by `url` and local commands such as `node server.js` have nothing to pin and are not reported. Rewriting these to exact versions (`swipe`/`sift`) and checking the pinned version exists upstream are not implemented yet.
+
 #### Where dependencies come from
 
 A lockfile pins *what* is installed, not *where it comes from*: change a package's `resolved` URL and its integrity hash together and `npm ci` still passes. `audit` also lists dependencies whose source is somewhere unexpected, from files in the audited directory (anything under `node_modules`, `vendor` and `.terraform` is skipped):

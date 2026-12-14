@@ -96,6 +96,7 @@ func (f *Flags) Audit() error {
 	}
 
 	local := f.scanLocalRunInstalls()
+	local = append(local, f.scanLocalMCP()...)
 	if len(local) > 0 && f.Report == nil {
 		fmt.Printf("local unpinned installs (%d):\n", len(local))
 		for _, l := range local {
