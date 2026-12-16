@@ -211,7 +211,7 @@ func (f *Flags) scanDependencySources() []sourceFinding {
 	allowed := allowedHostSet(f.AllowedRegistries)
 	var out []sourceFinding
 	for _, file := range f.Entries {
-		if vendoredPath(file) {
+		if f.File == "" && IsVendoredPath(f.Directory, file) {
 			continue
 		}
 		base := filepath.Base(file)

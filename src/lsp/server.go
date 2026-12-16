@@ -35,6 +35,7 @@ type Server struct {
 	docs       map[string][]byte        // uri → current content
 	deps       map[string][]core.DepRef // uri → dep refs from ParseManifest
 	auditDiags map[string][]diagnostic  // uri → diagnostics appended by executeCommand
+	roots      []string                 // workspace folders from initialize
 
 	wmu sync.Mutex // serialises all writes to the stdout writer
 }
@@ -190,7 +191,31 @@ func (s *Server) dispatch(w *bufio.Writer, msg rpcMsg) error {
 
 // ---- initialize -------------------------------------------------------------
 
+type initializeParams struct {
+	RootURI          string `json:"rootUri"`
+	RootPath         string `json:"rootPath"`
+	WorkspaceFolders []struct {
+		URI string `json:"uri"`
+	} `json:"workspaceFolders"`
+}
+
 func (s *Server) handleInitialize(w io.Writer, msg rpcMsg) error {
+	var p initializeParams
+	if len(msg.Params) > 0 && json.Unmarshal(msg.Params, &p) == nil {
+		var roots []string
+		for _, f := range p.WorkspaceFolders {
+			roots = append(roots, uriToPath(f.URI))
+		}
+		if len(roots) == 0 && p.RootURI != "" {
+			roots = append(roots, uriToPath(p.RootURI))
+		}
+		if len(roots) == 0 && p.RootPath != "" {
+			roots = append(roots, p.RootPath)
+		}
+		s.mu.Lock()
+		s.roots = roots
+		s.mu.Unlock()
+	}
 	return writeResult(w, msg.ID, map[string]interface{}{
 		"capabilities": map[string]interface{}{
 			"textDocumentSync": 1, // full-document sync
@@ -292,7 +317,29 @@ type diagPos struct {
 	Character int `json:"character"` // 0-indexed
 }
 
+// isVendored reports whether uri is a file in a dependency directory
+// (node_modules, vendor, ...) below the workspace root. Those files belong to
+// third parties, so ghat neither flags nor offers to pin them.
+func (s *Server) isVendored(uri string) bool {
+	p := uriToPath(uri)
+	s.mu.Lock()
+	roots := s.roots
+	s.mu.Unlock()
+	for _, r := range roots {
+		if rel, err := filepath.Rel(r, p); err == nil && !strings.HasPrefix(rel, "..") {
+			return core.IsVendoredPath(r, p)
+		}
+	}
+	return core.IsVendoredPath("", p)
+}
+
 func (s *Server) analyze(w io.Writer, uri string, content []byte) error {
+	if s.isVendored(uri) {
+		s.mu.Lock()
+		delete(s.deps, uri)
+		s.mu.Unlock()
+		return s.publishDiags(w, uri, nil)
+	}
 	kind, ok := classifyURI(uri)
 	if !ok {
 		// Content-based detection for Kubernetes manifests: any YAML not

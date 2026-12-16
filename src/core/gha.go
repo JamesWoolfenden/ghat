@@ -68,6 +68,10 @@ func (m *absolutePathError) Error() string {
 	return fmt.Sprintf("failed to get absolute path: %v %s ", m.err, m.directory)
 }
 
+// GetFiles returns every file below dir, skipping .git, testdata, .terraform
+// and dependency directories (node_modules, vendor, virtualenvs): those hold
+// third-party copies this repository does not control, so nothing in them is
+// ours to pin. Pointing dir itself inside one still scans it.
 func GetFiles(dir string) ([]string, error) {
 	Entries, err := os.ReadDir(dir)
 	if err != nil {
@@ -88,7 +92,7 @@ func GetFiles(dir string) ([]string, error) {
 
 			newDir := filepath.Join(AbsDir, entry.Name())
 
-			if !(strings.Contains(newDir, terraformDir)) && newDir != gitDir && entry.Name() != "testdata" {
+			if !(strings.Contains(newDir, terraformDir)) && newDir != gitDir && entry.Name() != "testdata" && !isVendoredDir(entry.Name()) {
 				newEntries, err := GetFiles(newDir)
 
 				if err != nil {

@@ -88,7 +88,17 @@ func (f *Flags) checkPinsWith(v *Verifier) ([]PinFinding, error) {
 
 // vendoredDirs hold third-party copies that never run as this repository's
 // pipeline, so their pins are not this repository's to check.
-var vendoredDirs = []string{"node_modules", "vendor", ".venv", "venv", "site-packages"}
+var vendoredDirs = []string{"node_modules", "bower_components", "jspm_packages", "vendor", ".venv", "venv", "site-packages", ".terraform"}
+
+// isVendoredDir reports whether a single directory name is a dependency directory.
+func isVendoredDir(name string) bool {
+	for _, d := range vendoredDirs {
+		if name == d {
+			return true
+		}
+	}
+	return false
+}
 
 // relTo returns p relative to root when it is inside it, else p.
 func relTo(root, p string) string {
@@ -103,12 +113,21 @@ func relTo(root, p string) string {
 	return p
 }
 
+// IsVendoredPath reports whether p sits in a dependency directory below root
+// (node_modules, vendor, virtualenvs, .terraform). Only the part of p under
+// root counts, so a repository that is itself checked out inside a directory
+// named vendor is not treated as vendored. With root "" the whole path counts.
+func IsVendoredPath(root, p string) bool {
+	if root != "" {
+		p = relTo(root, p)
+	}
+	return isVendored(strings.ReplaceAll(p, `\`, "/"))
+}
+
 func isVendored(p string) bool {
 	for _, part := range strings.Split(filepath.ToSlash(p), "/") {
-		for _, d := range vendoredDirs {
-			if part == d {
-				return true
-			}
+		if isVendoredDir(part) {
+			return true
 		}
 	}
 	return false

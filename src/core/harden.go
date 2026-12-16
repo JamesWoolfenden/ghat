@@ -491,7 +491,7 @@ func (f *Flags) Harden() error {
 		if base := filepath.Base(file); base == "action.yml" || base == "action.yaml" {
 			continue // composite actions have no workflow-level settings to harden
 		}
-		if vendoredPath(file) {
+		if f.File == "" && IsVendoredPath(f.Directory, file) {
 			continue // third-party workflows are not ours to edit
 		}
 		buffer, err := os.ReadFile(file)
@@ -520,17 +520,6 @@ func (f *Flags) Harden() error {
 		}
 	}
 	return nil
-}
-
-// vendoredPath reports whether path is inside a dependency directory.
-func vendoredPath(path string) bool {
-	p := "/" + strings.ReplaceAll(filepath.ToSlash(path), `\`, "/") + "/"
-	for _, d := range []string{"/node_modules/", "/vendor/", "/.terraform/"} {
-		if strings.Contains(p, d) {
-			return true
-		}
-	}
-	return false
 }
 
 // pinDockerAction pins a `uses: docker://image:tag` step to the image's digest,

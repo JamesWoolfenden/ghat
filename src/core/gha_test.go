@@ -1140,3 +1140,46 @@ func TestEnsurePermissions(t *testing.T) {
 		})
 	}
 }
+
+// GetFiles must not descend into dependency directories: their files belong to
+// third parties and are never this repository's to pin.
+func TestGetFiles_SkipsVendoredDirs(t *testing.T) {
+	root := t.TempDir()
+	mk := func(rel string) {
+		p := filepath.Join(root, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mk(".github/workflows/ci.yml")
+	mk("Dockerfile")
+	for _, d := range []string{"node_modules/pkg", "web/node_modules/pkg", "vendor/mod", ".venv/lib", "bower_components/b"} {
+		mk(d + "/.github/workflows/ci.yml")
+		mk(d + "/Dockerfile")
+	}
+
+	got, err := GetFiles(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 {
+		t.Fatalf("want 2 files, got %d: %v", len(got), got)
+	}
+	for _, f := range got {
+		if isVendored(f) {
+			t.Errorf("vendored file returned: %s", f)
+		}
+	}
+
+	// Pointing at a dependency directory directly still scans it.
+	inside, err := GetFiles(filepath.Join(root, "node_modules", "pkg"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(inside) != 2 {
+		t.Errorf("explicit vendored dir: want 2 files, got %d: %v", len(inside), inside)
+	}
+}

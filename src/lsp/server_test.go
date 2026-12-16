@@ -209,3 +209,60 @@ func TestTerraformStaticDiagsUnpinnedModule(t *testing.T) {
 		t.Errorf("expected 'no version constraint' message, got %q", diags[0].Message)
 	}
 }
+
+// openAndDiag sends didOpen for uri and returns the diagnostics published for it.
+func openAndDiag(t *testing.T, s *Server, uri, text string) []interface{} {
+	t.Helper()
+	params, _ := json.Marshal(map[string]interface{}{
+		"textDocument": map[string]string{"uri": uri, "text": text},
+	})
+	var out bytes.Buffer
+	if err := s.handleDidOpen(&out, rpcMsg{Method: "textDocument/didOpen", Params: params}); err != nil {
+		t.Fatalf("didOpen: %v", err)
+	}
+	rd := bufio.NewReader(&out)
+	for {
+		line, _ := rd.ReadString('\n')
+		if strings.TrimSpace(line) == "" {
+			break
+		}
+	}
+	var msg struct {
+		Params struct {
+			Diagnostics []interface{} `json:"diagnostics"`
+		} `json:"params"`
+	}
+	_ = json.NewDecoder(rd).Decode(&msg)
+	return msg.Params.Diagnostics
+}
+
+// Files under node_modules, vendor etc. belong to third parties: opening one
+// (e.g. via go-to-definition) must yield no diagnostics and no pin actions,
+// while the same file in the repository itself is flagged.
+func TestVendoredFilesIgnored(t *testing.T) {
+	const wf = "on: push\njobs:\n  b:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n"
+	s := New("", nil)
+	roundTrip(t, s, "initialize", map[string]interface{}{
+		"rootUri": "file:///work/vendor/repo", // a dependency-named dir above the root does not count
+	})
+
+	if d := openAndDiag(t, s, "file:///work/vendor/repo/.github/workflows/ci.yml", wf); len(d) == 0 {
+		t.Fatal("own workflow: expected diagnostics, got none")
+	}
+	for _, uri := range []string{
+		"file:///work/vendor/repo/node_modules/pkg/.github/workflows/ci.yml",
+		"file:///work/vendor/repo/web/node_modules/@s/p/.github/workflows/ci.yml",
+		"file:///work/vendor/repo/vendor/x/.github/workflows/ci.yml",
+	} {
+		if d := openAndDiag(t, s, uri, wf); len(d) != 0 {
+			t.Errorf("%s: expected no diagnostics, got %v", uri, d)
+		}
+		resp := roundTrip(t, s, "textDocument/codeAction", map[string]interface{}{
+			"textDocument": map[string]string{"uri": uri},
+			"range":        map[string]interface{}{"start": map[string]int{"line": 5, "character": 0}, "end": map[string]int{"line": 5, "character": 0}},
+		})
+		if acts, _ := resp["result"].([]interface{}); len(acts) != 0 {
+			t.Errorf("%s: expected no code actions, got %v", uri, acts)
+		}
+	}
+}

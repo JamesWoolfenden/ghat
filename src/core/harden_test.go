@@ -147,7 +147,7 @@ func TestFlagsHardenWritesAndDryRunDoesNot(t *testing.T) {
 	}
 }
 
-func TestVendoredPath(t *testing.T) {
+func TestIsVendoredPath(t *testing.T) {
 	for p, want := range map[string]bool{
 		"/r/.github/workflows/ci.yml":                      false,
 		"/r/node_modules/x/.github/workflows/ci.yml":       true,
@@ -155,9 +155,16 @@ func TestVendoredPath(t *testing.T) {
 		"/r/.terraform/modules/m/.github/workflows/ci.yml": true,
 		"/r/vendors/.github/workflows/ci.yml":              false,
 	} {
-		if got := vendoredPath(p); got != want {
+		if got := IsVendoredPath("", p); got != want {
 			t.Errorf("%s: got %v want %v", p, got, want)
 		}
+	}
+	// Relative to a root, a dependency-named directory above it does not count.
+	if IsVendoredPath("/x/vendor/repo", "/x/vendor/repo/.github/workflows/ci.yml") {
+		t.Error("repo checked out under vendor/ treated as vendored")
+	}
+	if !IsVendoredPath("/x/vendor/repo", "/x/vendor/repo/node_modules/a/ci.yml") {
+		t.Error("node_modules below the root not treated as vendored")
 	}
 }
 
