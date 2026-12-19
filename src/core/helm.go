@@ -84,7 +84,7 @@ func (f *Flags) UpdateHelms() error {
 			return err
 		}
 	}
-	return nil
+	return f.flushHelmLock()
 }
 
 // GetHelmFiles returns the Helm chart files from the scanned entries.
@@ -126,6 +126,7 @@ func (f *Flags) UpdateHelm(file string) error {
 	}
 
 	refs := AnalyzeHelm(file, content)
+	f.recordHelmLocks(refs)
 	pinnable := false
 	for _, ref := range refs {
 		if ref.IsOCI && helmDigestWritable(ref.Source) {

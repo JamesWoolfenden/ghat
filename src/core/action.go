@@ -114,9 +114,9 @@ func executeAction(action string, f *Flags) error {
 			content, err := os.ReadFile(f.File)
 			if err == nil && IsHelmFile(f.File, content) {
 				if !HasKubeResource(content) { // Terraform, Chart.yaml, helmfile: not a workload manifest
-					return f.UpdateHelm(f.File)
+					return errors.Join(f.UpdateHelm(f.File), f.flushHelmLock())
 				}
-				return errors.Join(f.UpdateKube(f.File), f.UpdateHelm(f.File))
+				return errors.Join(f.UpdateKube(f.File), f.UpdateHelm(f.File), f.flushHelmLock())
 			}
 			return f.UpdateKube(f.File)
 		}

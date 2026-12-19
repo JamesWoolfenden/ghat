@@ -30,6 +30,10 @@ type Flags struct {
 	PinOnly         bool // pin current tag to SHA without checking for upgrades
 	AcceptMovedTags bool // write the new pin when a pinned tag has moved (default: keep the old pin and fail)
 	movedTags       []string
+	helmLock        *HelmLock
+	helmLockBefore  []byte
+	helmLockErr     error
+	helmIndexes     map[string]helmIndexResult
 	// Report, when set (--json), collects changes instead of printing diffs.
 	Report            *Report
 	Substitutions     []Substitution
