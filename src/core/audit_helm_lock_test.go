@@ -194,3 +194,17 @@ func TestScanDependencySources_ChartLock(t *testing.T) {
 		t.Fatalf("want clean")
 	}
 }
+
+func TestFindChartLockSources_NoCredentialsInMessages(t *testing.T) {
+	y := "apiVersion: v2\nname: app\nversion: 0.1.0\ndependencies:\n  - name: redis\n    version: \"~1.2.0\"\n    repository: https://user:pass@charts.example.com/x\n"
+	other := []byte("dependencies:\n  - name: postgres\n    repository: https://charts.example.com\n    version: 1.2.5\n")
+	got := findChartLockSources("Chart.yaml", []byte(y), other, true)
+	if len(got) != 1 { // positive control
+		t.Fatalf("want 1 finding, got %v", got)
+	}
+	for _, s := range got {
+		if strings.Contains(s.Msg, "pass") || strings.Contains(s.Msg, "user:") {
+			t.Errorf("message leaks credentials: %s", s.Msg)
+		}
+	}
+}

@@ -75,7 +75,7 @@ func findChartLockSources(chartYamlPath string, chartYaml, chartLock []byte, loc
 			}
 		}
 		if found == nil {
-			out = append(out, sourceFinding{File: chartYamlPath, Msg: fmt.Sprintf("dependency %q (%s) is not in Chart.lock", d.Name, d.Repository), Risk: true})
+			out = append(out, sourceFinding{File: chartYamlPath, Msg: fmt.Sprintf("dependency %q is not in Chart.lock for its repository", d.Name), Risk: true})
 			continue
 		}
 		c, err := semver.NewConstraint(d.Version)
