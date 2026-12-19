@@ -596,7 +596,7 @@ spec:
 
 Variable references such as `$(IMAGE_TAG)` are skipped automatically.
 
-#### Helm charts
+#### Helm chart pinning
 
 `kube` also pins OCI Helm charts by digest, and `sweep` includes this. Only **helmfile** is rewritten, because it is the one format that accepts a digest in the version field:
 
@@ -616,7 +616,7 @@ This needs helmfile 1.3.0 or later and Helm 3.17.0 or later. Other places a char
 | Argo CD `Application` with `chart:` | audit only (`targetRevision` cannot take a digest) |
 | Terraform `helm_release` | audit only (digest in `chart` unverified) |
 
-Classic `https://` chart repositories are never rewritten. A version that now has a different digest is kept and reported (use `--accept-moved-tags` to take it). `--stable N` skips versions whose manifest `org.opencontainers.image.created` annotation is newer than N days; if the registry gives none, ghat warns and pins anyway. `# ghat:suppress` on the `version` line skips a chart. Planned: `Chart.lock` and `index.yaml` checks for moved versions in classic repos, and Argo CD native OCI sources (`targetRevision: sha256:...`), which are not read yet.
+Classic `https://` chart repositories are never rewritten. A version that now has a different digest is kept and reported (use `--accept-moved-tags` to take it). `--stable N` skips versions whose manifest `org.opencontainers.image.created` annotation is newer than N days (it falls back to the chart config blob's created time); if the registry gives neither, ghat warns and pins anyway. `# ghat:suppress` on the `version` line skips a chart. Planned: `Chart.lock` and `index.yaml` checks for moved versions in classic repos, and Argo CD native OCI sources (`targetRevision: sha256:...`), which are not read yet.
 
 ### sweep
 
@@ -744,7 +744,7 @@ A lockfile pins *what* is installed, not *where it comes from*: change a package
 ghat audit -d . --registry artifactory.example.com
 ```
 
-#### Helm charts
+#### Helm chart audit
 
 `audit` also reads Helm chart references in `Chart.yaml`, helmfiles, Argo CD `Application` manifests and Terraform `helm_release` resources, and reports:
 
@@ -753,7 +753,7 @@ ghat audit -d . --registry artifactory.example.com
 - an OCI chart pinned by version only, in a format that accepts a digest (helmfile), as `RISK`;
 - a repository host outside the `--registry` allowlist, as informational only, and only when an allowlist is configured.
 
-`# ghat:suppress` on the version line silences a chart.
+A chart with no `repository` field is not host-checked. `# ghat:suppress` on the version line silences a chart.
 
 Any `RISK` makes the command exit non-zero. `yarn.lock`, `pnpm-lock.yaml`, `uv.lock` and a `--base <ref>` diff mode are not covered yet.
 

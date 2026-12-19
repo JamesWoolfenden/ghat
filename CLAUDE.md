@@ -62,6 +62,11 @@ Also on the facts:
 - `HasDangerousTrigger` now also fires on `pull_request_target` (any `on:` form, via `Triggers`) with any `ChecksOutPRHead` step; the old regex missed `on: pull_request_target` and `on: [pull_request_target]`.
 - `JobAnalysis.Secrets`: secret names the job references anywhere, sorted, plus `inherit` for `secrets: inherit`; `GITHUB_TOKEN` is left out (permissions govern it).
 
+`ReadsUntrusted` uses the same definition as `findRunInjection`
+(`github.event.*`, `github.head_ref`, and `inputs.*` on `workflow_dispatch`,
+`workflow_call` or `issue_comment` workflows) and looks at the step's own
+script, `env:` and `with:` values. The code is in `src/core/analysis_exploit.go`.
+
 ### MCP client configs (`src/core/analysis_mcp.go`)
 
 `IsMCPConfig(path)` and `AnalyzeMCPConfig(content) []MCPServerAnalysis` expose the config
@@ -85,13 +90,8 @@ Writer (`src/core/helm.go`, from `ghat kube`, `sweep` and `kube -f`): pins OCI c
 Argo CD `chart:` sources and Terraform `helm_release` are audit-only: their tools reject or do not
 document a digest (`helmDigestWritable` in `helm_digest.go`; evidence in the design doc). A moved
 version follows the `keepMovedTag` path. `--stable` uses the manifest's
-`org.opencontainers.image.created`; with none, ghat warns and pins anyway. `https://` repos are never
+`org.opencontainers.image.created`, falling back to the config blob's created time; with neither, ghat warns and pins anyway. `https://` repos are never
 rewritten. Audit checks are in `audit_helm.go`.
-
-`ReadsUntrusted` uses the same definition as `findRunInjection`
-(`github.event.*`, `github.head_ref`, and `inputs.*` on `workflow_dispatch`,
-`workflow_call` or `issue_comment` workflows) and looks at the step's own
-script, `env:` and `with:` values. The code is in `src/core/analysis_exploit.go`.
 
 ### Functions
 
