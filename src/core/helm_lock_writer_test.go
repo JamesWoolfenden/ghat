@@ -49,7 +49,10 @@ func newLockDir(t *testing.T, files map[string]string) (*Flags, string) {
 	dir := t.TempDir()
 	var entries []string
 	for n, c := range files {
-		p := filepath.Join(dir, n)
+		p := filepath.Join(dir, filepath.FromSlash(n))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
 		if err := os.WriteFile(p, []byte(c), 0o644); err != nil {
 			t.Fatal(err)
 		}
@@ -218,12 +221,12 @@ func TestRecordHelmLock_SkipsIneligible(t *testing.T) {
 	s := &indexStub{digest: "sha256:" + lockHex}
 	stubHelmIndex(t, s)
 	f, lock := newLockDir(t, map[string]string{
-		"a.yaml": helmfileFor("http://charts.example.com", "app", "1.0.0"),
-		"b.yaml": "releases:\n  - name: a\n    chart: oci://registry.example.com/charts/app\n    version: 1.0.0\n",
-		"c.yaml": helmfileFor("https://charts.example.com", "app", "^1.0.0"),
-		"d.yaml": helmfileFor("https://charts.example.com", "app", `""`),
-		"e.yaml": strings.Replace(helmfileFor("https://charts.example.com", "app", "1.0.0"), "version: 1.0.0", "version: 1.0.0 # ghat:suppress", 1),
-		"f.yaml": helmfileFor("https://user:secret@charts.example.com", "app", "1.0.0"),
+		"a/helmfile.yaml": helmfileFor("http://charts.example.com", "app", "1.0.0"),
+		"b/helmfile.yaml": "releases:\n  - name: a\n    chart: oci://registry.example.com/charts/app\n    version: 1.0.0\n",
+		"c/helmfile.yaml": helmfileFor("https://charts.example.com", "app", "^1.0.0"),
+		"d/helmfile.yaml": helmfileFor("https://charts.example.com", "app", `""`),
+		"e/helmfile.yaml": strings.Replace(helmfileFor("https://charts.example.com", "app", "1.0.0"), "version: 1.0.0", "version: 1.0.0 # ghat:suppress", 1),
+		"f/helmfile.yaml": helmfileFor("https://user:secret@charts.example.com", "app", "1.0.0"),
 	})
 	if err := f.UpdateHelms(); err != nil {
 		t.Fatal(err)
@@ -264,5 +267,123 @@ func TestAction_KubeSingleFileRecordsLock(t *testing.T) {
 	}
 	if !strings.Contains(readFile(t, filepath.Join(dir, ".ghat", "helm.lock.yml")), lockHex) {
 		t.Error("lock not recorded")
+	}
+}
+
+func captureLog(t *testing.T) *strings.Builder {
+	t.Helper()
+	var buf strings.Builder
+	old := log.Logger
+	log.Logger = zerolog.New(&buf)
+	t.Cleanup(func() { log.Logger = old })
+	return &buf
+}
+
+func writeLockFile(t *testing.T, dir, content string) string {
+	t.Helper()
+	p := filepath.Join(dir, ".ghat", "helm.lock.yml")
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+func TestRecordHelmLock_FlushesDespiteLaterFileFailure(t *testing.T) {
+	f, lock := newLockDir(t, map[string]string{
+		"a/helmfile.yaml": helmfileFor("https://charts.example.com", "app", "1.0.0"),
+		"b/helmfile.yaml": helmfileFor("https://other.example.com", "other", "1.0.0"),
+	})
+	a, b := filepath.Join(f.Directory, "a/helmfile.yaml"), filepath.Join(f.Directory, "b/helmfile.yaml")
+	f.Entries = []string{a, b}
+	orig := helmIndexFetch
+	helmIndexFetch = func(repository string) (*helmIndex, error) {
+		_ = os.Remove(b) // b vanishes after discovery, so UpdateHelm(b) fails
+		return &helmIndex{Entries: map[string][]helmIndexEntry{"app": {{Version: "1.0.0", Digest: "sha256:" + lockHex}}}}, nil
+	}
+	t.Cleanup(func() { helmIndexFetch = orig })
+
+	if err := f.UpdateHelms(); err == nil {
+		t.Fatal("want error from the vanished file")
+	}
+	if !strings.Contains(readFile(t, lock), "chart: app") {
+		t.Error("first file's digest not recorded")
+	}
+
+	// Same with ContinueOnError: skipped file, lock still written.
+	if err := os.Remove(lock); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(b, []byte(helmfileFor("https://other.example.com", "other", "1.0.0")), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	f2 := &Flags{Directory: f.Directory, Entries: f.Entries, ContinueOnError: true}
+	if err := f2.UpdateHelms(); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(readFile(t, lock), "chart: app") {
+		t.Error("lock not written with ContinueOnError")
+	}
+}
+
+func TestRecordHelmLock_CorruptLockErrorsOnce(t *testing.T) {
+	s := &indexStub{digest: "sha256:" + lockHex}
+	stubHelmIndex(t, s)
+	f, _ := newLockDir(t, map[string]string{
+		"a/helmfile.yaml": helmfileFor("https://charts.example.com", "app", "1.0.0"),
+		"b/helmfile.yaml": helmfileFor("https://charts.example.com", "other", "1.0.0"),
+	})
+	bad := "charts: [unclosed"
+	lock := writeLockFile(t, f.Directory, bad)
+	buf := captureLog(t)
+
+	err := f.UpdateHelms()
+	if err == nil {
+		t.Fatal("want error for corrupt lock")
+	}
+	if got := readFile(t, lock); got != bad {
+		t.Errorf("corrupt lock overwritten: %q", got)
+	}
+	if s.calls != 0 {
+		t.Errorf("fetch called %d times", s.calls)
+	}
+	if n := strings.Count(buf.String(), "parse "); n != 0 {
+		t.Errorf("error also logged (%d times): %s", n, buf.String())
+	}
+	if again := f.flushHelmLock(); again != nil {
+		t.Errorf("error reported twice: %v", again)
+	}
+}
+
+func TestRecordHelmLock_FetchFailureKeepsExistingLock(t *testing.T) {
+	stubHelmIndex(t, &indexStub{err: errors.New("boom")})
+	f, _ := newLockDir(t, map[string]string{"helmfile.yaml": helmfileFor("https://charts.example.com", "app", "1.0.0")})
+	existing := "# Managed by ghat. Pins classic Helm repository charts by digest.\ncharts:\n    - repository: https://elsewhere.example.com\n      chart: unrelated\n      version: 2.0.0\n      digest: sha256:" + lockHex + "\n"
+	lock := writeLockFile(t, f.Directory, existing)
+	buf := captureLog(t)
+
+	if err := f.Action(ActionKube); err != nil {
+		t.Fatal(err)
+	}
+	if got := readFile(t, lock); got != existing {
+		t.Errorf("lock changed:\n%s", got)
+	}
+	if !strings.Contains(buf.String(), `"level":"warn"`) || !strings.Contains(buf.String(), "cannot fetch") {
+		t.Errorf("no warning logged: %s", buf.String())
+	}
+}
+
+func TestRecordHelmLock_FetchFailureMemoised(t *testing.T) {
+	s := &indexStub{err: errors.New("boom")}
+	stubHelmIndex(t, s)
+	f, _ := newLockDir(t, map[string]string{"helmfile.yaml": "repositories:\n  - name: repo\n    url: https://charts.example.com\nreleases:\n" +
+		"  - name: a\n    chart: repo/app\n    version: 1.0.0\n  - name: b\n    chart: repo/other\n    version: 1.0.0\n"})
+	if err := f.UpdateHelms(); err != nil {
+		t.Fatal(err)
+	}
+	if s.calls != 1 {
+		t.Errorf("fetch calls = %d, want 1", s.calls)
 	}
 }

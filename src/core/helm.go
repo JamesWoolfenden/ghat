@@ -2,6 +2,7 @@ package core
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -75,16 +76,19 @@ var helmVersionLineRe = regexp.MustCompile(`^(\s*(?:-\s+)?version:\s*)("[^"]*"|'
 
 // UpdateHelms pins OCI Helm charts in all Helm files found in the entries.
 func (f *Flags) UpdateHelms() error {
+	var loopErr error
 	for _, file := range f.GetHelmFiles() {
 		if err := f.UpdateHelm(file); err != nil {
 			if f.ContinueOnError {
 				log.Warn().Err(err).Str("file", file).Msg("skipping file")
 				continue
 			}
-			return err
+			loopErr = err
+			break
 		}
 	}
-	return f.flushHelmLock()
+	// Always flush, so digests recorded for earlier files are not lost.
+	return errors.Join(loopErr, f.flushHelmLock())
 }
 
 // GetHelmFiles returns the Helm chart files from the scanned entries.

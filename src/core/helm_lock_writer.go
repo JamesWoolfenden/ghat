@@ -36,7 +36,6 @@ func (f *Flags) loadHelmLockOnce() *HelmLock {
 	lock, err := LoadHelmLock(f.helmLockRoot())
 	if err != nil {
 		f.helmLockErr = err
-		log.Warn().Err(err).Msg("cannot read helm lock, not recording digests")
 		return nil
 	}
 	f.helmLock = lock
