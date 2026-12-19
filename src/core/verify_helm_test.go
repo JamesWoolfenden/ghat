@@ -205,3 +205,29 @@ func TestCheckPins_HelmEndToEnd(t *testing.T) {
 		t.Fatalf("want one moved helm finding in helmfile.yaml, got %+v", got)
 	}
 }
+
+func TestVerifyHelm_OneFetchPerRepository(t *testing.T) {
+	root := vhLock(t, "app", "other")
+	s := &indexStub{digest: "sha256:" + vhNew}
+	stubHelmIndex(t, s)
+	got := VerifyPins(filepath.Join(root, "helmfile.yaml"), vhHelmfile(), VerifyOptions{Online: true, HelmLockRoot: root})
+	if len(got) != 2 {
+		t.Fatalf("want a finding per recorded chart, got %+v", got)
+	}
+	if s.calls != 1 {
+		t.Fatalf("want 1 fetch for one repository, got %d", s.calls)
+	}
+}
+
+func TestVerifyHelm_FetchErrorMemoisedPerRepository(t *testing.T) {
+	root := vhLock(t, "app", "other")
+	s := &indexStub{err: errors.New("boom")}
+	stubHelmIndex(t, s)
+	got := VerifyPins(filepath.Join(root, "helmfile.yaml"), vhHelmfile(), VerifyOptions{Online: true, HelmLockRoot: root})
+	if len(got) != 2 || got[0].Check != CheckLookupFailed || got[1].Check != CheckLookupFailed {
+		t.Fatalf("want a note per chart, got %+v", got)
+	}
+	if s.calls != 1 {
+		t.Fatalf("want 1 fetch (failure memoised), got %d", s.calls)
+	}
+}

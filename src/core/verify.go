@@ -100,6 +100,32 @@ type helmLockState struct {
 	lock *HelmLock
 	warn []PinFinding // the unreadable-lock warning, until it is reported
 	mu   sync.Mutex
+	idx  map[string]*helmVerifyIndex
+}
+
+// helmVerifyIndex is one repository's index fetch, done once per run.
+type helmVerifyIndex struct {
+	once sync.Once
+	idx  *helmIndex
+	err  error
+}
+
+// helmIndexFor fetches a repository's index once per run, memoising failure too.
+func (v *Verifier) helmIndexFor(repository string) (*helmIndex, error) {
+	st := v.helm
+	key := normalizeHelmRepo(repository)
+	st.mu.Lock()
+	if st.idx == nil {
+		st.idx = map[string]*helmVerifyIndex{}
+	}
+	r, ok := st.idx[key]
+	if !ok {
+		r = &helmVerifyIndex{}
+		st.idx[key] = r
+	}
+	st.mu.Unlock()
+	r.once.Do(func() { r.idx, r.err = helmIndexFetch(repository) })
+	return r.idx, r.err
 }
 
 // NewVerifier returns a Verifier for opts.
@@ -581,7 +607,7 @@ func (v *Verifier) helmCompare(ref HelmChartRef, recorded string) []PinFinding {
 	if ok {
 		return cached
 	}
-	idx, err := helmIndexFetch(ref.Repository)
+	idx, err := v.helmIndexFor(ref.Repository)
 	var got string
 	found := false
 	if err == nil {
