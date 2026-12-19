@@ -96,6 +96,14 @@ version follows the `keepMovedTag` path. `--stable` uses the manifest's
 `org.opencontainers.image.created`, falling back to the config blob's created time; with neither, ghat warns and pins anyway. `https://` repos are never
 rewritten. Audit checks are in `audit_helm.go`.
 
+Lock file (`src/core/helm_lock.go`, `helm_index.go`, `helm_lock_writer.go`, `audit_helm_lock.go`): `.ghat/helm.lock.yml`
+(`HelmLockFile`) records `repository`/`chart`/`version`/`digest` (`sha256:<hex>`) for `https://` charts, written by `kube`/`sweep`/`kube -f`
+and enforced only by `ghat check`; Helm never reads it (trust on first use). Symbols: `HelmLock`, `LoadHelmLock`, `HelmLockFile`,
+`helmLockEligible` (https, no userinfo, literal version, not suppressed), `helmIndexFetch` (digest from the repo `index.yaml`),
+`KindHelm` (the `moved-tag` finding kind) and `VerifyOptions.HelmLockRoot` (empty disables the check; `check.go` sets it from the
+directory, and `org --check` leaves it unset so it does not run). A moved version keeps the old digest and goes through `keepMovedTag`;
+a corrupt lock errors once and is never overwritten. `Chart.lock`'s `digest:` hashes the requirements, not the archive, so it is not used.
+
 ### Functions
 
 ```go

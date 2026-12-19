@@ -616,7 +616,27 @@ This needs helmfile 1.3.0 or later and Helm 3.17.0 or later. Other places a char
 | Argo CD `Application` with `chart:` | audit only (`targetRevision` cannot take a digest) |
 | Terraform `helm_release` | audit only (digest in `chart` unverified) |
 
-Classic `https://` chart repositories are never rewritten. A version that now has a different digest is kept and reported (use `--accept-moved-tags` to take it). `--stable N` skips versions whose manifest `org.opencontainers.image.created` annotation is newer than N days (it falls back to the chart config blob's created time); if the registry gives neither, ghat warns and pins anyway. `# ghat:suppress` on the `version` line skips a chart. Planned: `Chart.lock` and `index.yaml` checks for moved versions in classic repos, and Argo CD native OCI sources (`targetRevision: sha256:...`), which are not read yet.
+Classic `https://` chart repositories are never rewritten in place; they are recorded in a lock file instead (see [Helm lock file](#helm-lock-file)). A version that now has a different digest is kept and reported (use `--accept-moved-tags` to take it). `--stable N` skips versions whose manifest `org.opencontainers.image.created` annotation is newer than N days (it falls back to the chart config blob's created time); if the registry gives neither, ghat warns and pins anyway. `# ghat:suppress` on the `version` line skips a chart. Argo CD native OCI sources (`targetRevision: sha256:...`) are not read yet.
+
+#### Helm lock file
+
+Classic `https://` chart repositories have no digest syntax, so ghat records the digest in `.ghat/helm.lock.yml` and checks it later. Commit this file.
+
+```yaml
+charts:
+  - repository: https://charts.example.com
+    chart: nginx
+    version: 18.2.0
+    digest: sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+```
+
+- **Written by** `ghat kube`, `sweep` and `kube -f`, for charts in a `https://` repository (no userinfo) with a literal version that is not suppressed. The digest comes from the repository's `index.yaml`.
+- **Enforced only by `ghat check`**, online. Helm itself never reads the file, so `helm install` is not protected by it.
+- **Trust on first use**: the first digest ghat sees is recorded as good. It proves the chart did not change afterwards, not that it was safe when recorded.
+- A version that now has a different digest keeps the old entry and exits non-zero. `--accept-moved-tags` records the new one. `--stable N` uses the index entry's `created` time (if it has none, ghat warns and records anyway). `--dry-run` writes nothing. A repository that cannot be fetched is warned about and skipped.
+- A corrupt lock file fails the run once and is never overwritten.
+
+`Chart.lock` is not a substitute: its `digest:` hashes the dependency requirements, not the chart archive.
 
 ### sweep
 
@@ -751,7 +771,13 @@ ghat audit -d . --registry artifactory.example.com
 - a chart with no version, or a range (`~>`, `^`, `>=`, `*`), as `RISK`;
 - an `http://` repository as `RISK`;
 - an OCI chart pinned by version only, in a format that accepts a digest (helmfile), as `RISK`;
-- a repository host outside the `--registry` allowlist, as informational only, and only when an allowlist is configured.
+- a repository host outside the `--registry` allowlist, as informational only, and only when an allowlist is configured;
+- an eligible `https://` chart with no entry in `.ghat/helm.lock.yml`, as `RISK`;
+- a `Chart.yaml` with `https://` or `http://` dependencies and no `Chart.lock`, as `RISK`;
+- a dependency missing from `Chart.lock`, or locked at a version that does not satisfy the `Chart.yaml` constraint, as `RISK`;
+- a corrupt `.ghat/helm.lock.yml`, as one `RISK` per scan.
+
+Until `ghat kube` has been run once to record them, the audit flags every existing `https://` chart as unrecorded.
 
 A chart with no `repository` field is not host-checked. `# ghat:suppress` on the version line silences a chart.
 
@@ -783,6 +809,8 @@ It reads GitHub workflows and composite actions, pre-commit configs, Dockerfiles
 | `too-fresh` | warning | yes | the pinned commit is newer than `--stable N` days |
 | `known-advisory` | error | yes | OSV has an advisory against the pinned version |
 | `lookup-failed` | note | yes | an online check could not complete; it never fails the run on its own |
+
+Helm charts in the lock file are checked too (see [Helm lock file](#helm-lock-file)): a version whose digest in the repository's `index.yaml` differs from the lock is a `moved-tag` error with kind `helm`; a repository that cannot be fetched is a `lookup-failed` note, and an unreadable lock is one `lookup-failed` warning. `ghat org --check` does not run the Helm check.
 
 `--fail-on error|warning|note` sets the lowest severity that fails the run (default `error`). Exit codes: `0` clean, `1` findings at or above `--fail-on`, `2` the check itself could not run.
 

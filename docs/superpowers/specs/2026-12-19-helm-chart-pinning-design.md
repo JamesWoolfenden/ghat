@@ -12,7 +12,7 @@ references it cannot pin.
 ## Scope
 
 - **This slice:** OCI chart digest pinning (writer) + static audit checks + network-free analysis API.
-- **Next slice (separate design):** classic-repo verification - `Chart.lock` digest vs upstream
+- **Next slice (done by `2026-12-19-helm-lock-design.md`):** classic-repo verification - `Chart.lock` digest vs upstream
   `index.yaml`, moved-version detection, `audit` check that `Chart.lock` is committed.
 - **Non-goals:** a new CLI command; pinning classic `https://` repo charts (no digest syntax exists);
   running `helm`.
