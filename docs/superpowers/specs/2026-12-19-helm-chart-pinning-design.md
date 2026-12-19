@@ -77,3 +77,23 @@ like `AnalyzeMCPConfig`; holden builds rules on it. Documented in CLAUDE.md.
 
 File/func naming, regexes vs YAML/HCL parsing per format (prefer YAML parse for read, minimal
 textual rewrite to keep comments), exact config key for the proxy allowlist.
+
+## Verified digest syntax
+
+Researched 2026-12-19 against each tool's source, docs and tracker (Task 2). Where the evidence
+is thin or conflicting the format is audit-only. Implemented by `helmDigestWritable` and
+`helmDigestForm` in `src/core/helm_digest.go`.
+
+| Format | Digest accepted? Field and exact form | Min version | Source | Decision |
+| --- | --- | --- | --- | --- |
+| Helm CLI (`pull`/`install`/`template`) | yes: `oci://host/repo/chart@sha256:<64 hex>`, with or without `--version`; tag+digest `chart:1.2.3@sha256:...` fails on Helm 4.0-4.1 (`encoding/hex: invalid byte`) | v3.17.0 (digest only); v4.2.0 for tag+digest on Helm 4 | [helm#12690](https://github.com/helm/helm/pull/12690), [registries docs](https://helm.sh/docs/topics/registries/), [helm#31600](https://github.com/helm/helm/issues/31600), [helm#31601](https://github.com/helm/helm/pull/31601) | reference only (ghat never writes a CLI line) |
+| `Chart.yaml` `dependencies[]` | no: `version` is a semver constraint, no digest field; the `name: chart@sha256:...` hack breaks `helm dependency list` and `helm template` | none | [helm#32133](https://github.com/helm/helm/issues/32133) (open, HIP stalled) | not writable (audit-only) |
+| helmfile `releases[]` | yes: `version: "<version>@sha256:<64 hex>"` (also `@sha256:...` alone, or the digest in `chart:`); helmfile runs `helm pull oci://.../chart@sha256:...` without `--version` | helmfile v1.3.0 (with Helm v3.17.0) | [helmfile#2398](https://github.com/helmfile/helmfile/pull/2398), [issue-2097 integration test](https://github.com/helmfile/helmfile/blob/main/test/integration/test-cases/issue-2097.sh), [helmfile#2097](https://github.com/helmfile/helmfile/issues/2097) | writable: field `version` |
+| Argo CD `Application` with `chart:` (Helm OCI, scheme-less `repoURL` such as `registry-1.docker.io/bitnamicharts`) | no: `targetRevision: sha256:...` is passed to Helm as `--version` and fails; maintainers will not add it to "classic" Helm OCI | none | [argo-cd#25078](https://github.com/argoproj/argo-cd/issues/25078) (closed not planned), [argo-cd#23234](https://github.com/argoproj/argo-cd/issues/23234), [Helm user guide](https://argo-cd.readthedocs.io/en/stable/user-guide/helm/) | not writable (audit-only) |
+| Argo CD native OCI source (`repoURL: oci://host/repo/chart`, `path: .`, no `chart:`) | yes: `targetRevision: sha256:<64 hex>` ("image tag or digest") | v3.1 | [OCI user guide](https://argo-cd.readthedocs.io/en/stable/user-guide/oci/), [argo-cd#23234 comment](https://github.com/argoproj/argo-cd/issues/23234) | not read by `AnalyzeHelm` (no `chart:`); converting a source is a restructure, out of scope; audit may suggest it |
+| Terraform `helm_release` | unverified: `chart = "oci://...@sha256:..."` failed with `invalid tag` on provider v2.17.0; the fix PR was closed unmerged and the issue is open. v3.3.0 vendors Helm SDK v3.20.2 and passes `chart` to `LocateChart`, so it may now work, but nothing tests or documents it | none | [terraform-provider-helm#1596](https://github.com/hashicorp/terraform-provider-helm/issues/1596), [#1848](https://github.com/hashicorp/terraform-provider-helm/pull/1848), [v3.3.0 `chartPathOptions`](https://github.com/hashicorp/terraform-provider-helm/blob/v3.3.0/helm/resource_helm_release.go) | not writable (audit-only) |
+
+Written form for helmfile: the `version` value becomes `<version>@sha256:<digest>`, so the
+version stays visible in the value itself; the writer may also add a trailing `# <version>`
+comment as it does for images. A re-pin replaces any existing `@...` digest. Audit-only formats
+log that the format has no verified digest syntax.

@@ -134,3 +134,51 @@ func TestAnalyzeHelm_CRLF(t *testing.T) {
 		}
 	}
 }
+
+// TestHelmDigestWritable asserts the "Verified digest syntax" table in the
+// helm chart pinning design: only formats with evidence of digest support are
+// writable, and anything unknown is not.
+func TestHelmDigestWritable(t *testing.T) {
+	cases := map[HelmSource]bool{
+		HelmSourceChartYAML: false, // dependencies[].version is semver only (helm/helm#32133)
+		HelmSourceHelmfile:  true,  // version: "<ver>@sha256:..." since helmfile v1.3.0 (helmfile#2398)
+		HelmSourceArgoCD:    false, // Helm-OCI source passes digest as --version (argo-cd#25078)
+		HelmSourceTerraform: false, // helm_release digest unsupported (terraform-provider-helm#1596)
+		HelmSource("other"): false,
+		HelmSource(""):      false,
+	}
+	for src, want := range cases {
+		if got := helmDigestWritable(src); got != want {
+			t.Errorf("helmDigestWritable(%q) = %v, want %v", src, got, want)
+		}
+	}
+}
+
+func TestHelmDigestForm(t *testing.T) {
+	oci := func(src HelmSource, ver string) HelmChartRef {
+		return HelmChartRef{Source: src, Repository: "oci://ghcr.io/org/charts", Chart: "app", Version: ver, IsOCI: true}
+	}
+	other := "sha256:fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210"
+	cases := []struct {
+		name               string
+		ref                HelmChartRef
+		digest             string
+		wantField, wantVal string
+	}{
+		{"helmfile version", oci(HelmSourceHelmfile, "1.2.3"), helmTestDigest, "version", "1.2.3@" + helmTestDigest},
+		{"helmfile repin replaces old digest", oci(HelmSourceHelmfile, "1.2.3@"+other), helmTestDigest, "version", "1.2.3@" + helmTestDigest},
+		{"helmfile no version", oci(HelmSourceHelmfile, ""), helmTestDigest, "version", "@" + helmTestDigest},
+		{"helmfile not oci", HelmChartRef{Source: HelmSourceHelmfile, Repository: "https://charts.example.com", Chart: "app", Version: "1.2.3"}, helmTestDigest, "", ""},
+		{"helmfile bad digest", oci(HelmSourceHelmfile, "1.2.3"), "sha256:abc", "", ""},
+		{"helmfile no algorithm", oci(HelmSourceHelmfile, "1.2.3"), helmTestDigest[len("sha256:"):], "", ""},
+		{"chart-yaml not writable", oci(HelmSourceChartYAML, "1.2.3"), helmTestDigest, "", ""},
+		{"argocd not writable", oci(HelmSourceArgoCD, "1.2.3"), helmTestDigest, "", ""},
+		{"terraform not writable", oci(HelmSourceTerraform, "1.2.3"), helmTestDigest, "", ""},
+	}
+	for _, c := range cases {
+		field, val := helmDigestForm(c.ref.Source, c.ref, c.digest)
+		if field != c.wantField || val != c.wantVal {
+			t.Errorf("%s: helmDigestForm = (%q, %q), want (%q, %q)", c.name, field, val, c.wantField, c.wantVal)
+		}
+	}
+}
