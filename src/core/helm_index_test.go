@@ -108,8 +108,12 @@ func TestHelmIndexFetch_RefusesUserinfo(t *testing.T) {
 	called := false
 	srv := useTLS(t, http.HandlerFunc(func(http.ResponseWriter, *http.Request) { called = true }))
 	u := strings.Replace(srv.URL, "https://", "https://u:p@", 1)
-	if _, err := helmIndexFetch(u); err == nil {
+	_, err := helmIndexFetch(u)
+	if err == nil {
 		t.Fatal("expected error")
+	}
+	if strings.Contains(err.Error(), "u:p") || strings.Contains(err.Error(), ":p@") {
+		t.Fatalf("error leaks credentials: %v", err)
 	}
 	if called {
 		t.Fatal("request was made")

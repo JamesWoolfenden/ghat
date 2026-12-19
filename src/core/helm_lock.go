@@ -114,12 +114,12 @@ func (l *HelmLock) Set(e HelmLockEntry) {
 }
 
 // Render returns the lock file bytes: sorted by key, LF endings.
-func (l *HelmLock) Render() []byte {
+func (l *HelmLock) Render() ([]byte, error) {
 	out := &HelmLock{Charts: append([]HelmLockEntry{}, l.Charts...)}
 	sort.SliceStable(out.Charts, func(i, j int) bool { return out.Charts[i].key() < out.Charts[j].key() })
 	data, err := yaml.Marshal(out)
 	if err != nil {
-		return nil
+		return nil, fmt.Errorf("render helm lock: %w", err)
 	}
-	return append([]byte("# Managed by ghat. Pins classic Helm repository charts by digest.\n"), data...)
+	return append([]byte("# Managed by ghat. Pins classic Helm repository charts by digest.\n"), data...), nil
 }

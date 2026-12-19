@@ -74,7 +74,7 @@ var helmHTTPClient = func() *http.Client { return newHelmClient(nil) }
 // helmIndexFetch downloads and parses <repository>/index.yaml.
 var helmIndexFetch = func(repository string) (*helmIndex, error) {
 	if !helmLockRepoOK(repository) {
-		return nil, fmt.Errorf("refusing repository %q: must be https without credentials", repository)
+		return nil, errors.New("refusing repository: must be an https URL without credentials")
 	}
 	u, err := url.Parse(strings.TrimRight(repository, "/") + "/index.yaml")
 	if err != nil {

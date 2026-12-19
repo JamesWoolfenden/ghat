@@ -34,7 +34,11 @@ func TestHelmLock_RoundTrip(t *testing.T) {
 		t.Fatal("dirty not set")
 	}
 	root := t.TempDir()
-	writeLock(t, root, l.Render())
+	r, err := l.Render()
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeLock(t, root, r)
 	got, err := LoadHelmLock(root)
 	if err != nil {
 		t.Fatal(err)
@@ -100,7 +104,11 @@ func TestHelmLock_RenderIsDeterministic(t *testing.T) {
 	l := &HelmLock{}
 	l.Set(HelmLockEntry{Repository: "https://b.io", Chart: "x", Version: "1", Digest: hexA})
 	l.Set(HelmLockEntry{Repository: "https://a.io", Chart: "x", Version: "1", Digest: hexB})
-	a, b := l.Render(), l.Render()
+	a, err := l.Render()
+	b, err2 := l.Render()
+	if err != nil || err2 != nil {
+		t.Fatal(err, err2)
+	}
 	if string(a) != string(b) || strings.Contains(string(a), "\r") {
 		t.Fatal("render not stable/LF")
 	}
