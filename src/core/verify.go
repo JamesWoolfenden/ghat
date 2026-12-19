@@ -616,6 +616,12 @@ func (v *Verifier) helmCompare(ref HelmChartRef, recorded string) []PinFinding {
 	switch {
 	case err != nil:
 		cached = []PinFinding{{Check: CheckLookupFailed, Severity: SeverityNote, Detail: "fetching helm index: " + err.Error()}}
+	case !found && idx.Has(ref.Chart, ref.Version):
+		// Listed without a valid digest while the lock holds one: a republish
+		// (or a poisoned index) that dropped the digest must not pass.
+		cached = []PinFinding{{Check: CheckMovedTag, Severity: SeverityError, PinnedSHA: recorded,
+			Detail: fmt.Sprintf("chart version %s is in the repository index but no longer carries a digest, the lock recorded %s: the version was republished",
+				ref.Version, shortDigest(recorded))}}
 	case !found:
 		cached = []PinFinding{{Check: CheckLookupFailed, Severity: SeverityNote,
 			Detail: "version " + ref.Version + " of chart " + ref.Chart + " is not in the repository index"}}

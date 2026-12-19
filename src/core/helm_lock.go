@@ -52,7 +52,7 @@ func helmLockRepoOK(repository string) bool {
 	if err != nil || !strings.EqualFold(u.Scheme, "https") || u.Host == "" {
 		return false
 	}
-	return u.User == nil
+	return u.User == nil && u.RawQuery == "" && !u.ForceQuery && u.Fragment == "" && !strings.Contains(repository, "#")
 }
 
 func helmLockEligible(ref HelmChartRef) bool {
@@ -79,10 +79,17 @@ func LoadHelmLock(root string) (*HelmLock, error) {
 	if err := yaml.Unmarshal(data, l); err != nil {
 		return nil, fmt.Errorf("parse %s: %w", path, err)
 	}
+	seen := map[string]bool{}
 	for _, e := range l.Charts {
 		if !helmLockDigestRe.MatchString(e.Digest) {
 			return nil, fmt.Errorf("%s: invalid digest %q for %s %s", path, e.Digest, e.Chart, e.Version)
 		}
+		// A merge conflict resolved by keeping both sides leaves two digests for
+		// one key; Lookup would silently take the first.
+		if seen[e.key()] {
+			return nil, fmt.Errorf("%s: duplicate entry for chart %s version %s; keep one and delete the other", path, e.Chart, e.Version)
+		}
+		seen[e.key()] = true
 	}
 	l.dirty = false
 	return l, nil

@@ -214,7 +214,9 @@ releases:
   - name: floating
     chart: oci://registry.example.com/charts/float
 `
+	stubHelmIndex(t, &indexStub{digest: "sha256:" + lockHex})
 	p := writeHelmFile(t, "helmfile.yaml", content)
+	t.Chdir(filepath.Dir(p)) // the lock root is the working directory
 	if err := (&Flags{}).UpdateHelm(p); err != nil {
 		t.Fatal(err)
 	}
@@ -474,7 +476,9 @@ func TestUpdateHelm_AuditOnlyFileIsQuiet(t *testing.T) {
 	orig := log.Logger
 	log.Logger = zerolog.New(&buf)
 	t.Cleanup(func() { log.Logger = orig })
+	stubHelmIndex(t, &indexStub{digest: "sha256:" + lockHex})
 	p := writeHelmFile(t, "Chart.yaml", "dependencies:\n  - name: a\n    version: 1.0.0\n    repository: https://charts.example.com\n")
+	t.Chdir(filepath.Dir(p))
 	if err := (&Flags{}).UpdateHelm(p); err != nil {
 		t.Fatal(err)
 	}

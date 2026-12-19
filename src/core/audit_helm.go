@@ -1,6 +1,9 @@
 package core
 
-import "fmt"
+import (
+	"fmt"
+	"net/url"
+)
 
 // findHelmSources audits the Helm chart references in one file. It is pure and
 // makes no network requests. allowed is nil when no registry allowlist is
@@ -19,7 +22,7 @@ func findHelmSources(path string, body []byte, allowed map[string]bool) []source
 			continue
 		}
 		if r.Insecure {
-			add(r, true, "helm chart %q is fetched from %s over plain http://", r.Chart, r.Repository)
+			add(r, true, "helm chart %q is fetched from %s over plain http://", r.Chart, redactHelmRepo(r.Repository))
 		}
 		if r.IsDigestPinned {
 			continue
@@ -37,4 +40,15 @@ func findHelmSources(path string, body []byte, allowed map[string]bool) []source
 		}
 	}
 	return out
+}
+
+// redactHelmRepo strips userinfo, query and fragment from a repository URL so
+// findings never echo credentials. An unparseable value is reduced to its host
+// part, or to a placeholder when none can be found.
+func redactHelmRepo(repository string) string {
+	u, err := url.Parse(repository)
+	if err != nil || u.Host == "" {
+		return "<unparseable repository>"
+	}
+	return u.Scheme + "://" + u.Host + u.Path
 }

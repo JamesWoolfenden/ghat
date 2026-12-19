@@ -52,6 +52,21 @@ func (i *helmIndex) Find(chart, version string) (digest string, created time.Tim
 	return "", time.Time{}, false
 }
 
+// Has reports whether the index lists this exact chart version at all, with or
+// without a usable digest. Find is false for a listed version whose digest is
+// missing or invalid; Has tells that apart from a version that is absent.
+func (i *helmIndex) Has(chart, version string) bool {
+	if i == nil || version == "" {
+		return false
+	}
+	for _, e := range i.Entries[chart] {
+		if e.Version == version {
+			return true
+		}
+	}
+	return false
+}
+
 func newHelmClient(rt http.RoundTripper) *http.Client {
 	return &http.Client{
 		Timeout:   helmIndexTimeout,
