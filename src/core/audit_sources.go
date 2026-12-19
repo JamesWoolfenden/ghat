@@ -210,6 +210,8 @@ func lineMatches(path string, body []byte, re *regexp.Regexp, group int, allowed
 func (f *Flags) scanDependencySources() []sourceFinding {
 	allowed := allowedHostSet(f.AllowedRegistries)
 	var out []sourceFinding
+	var lock *HelmLock
+	lockLoaded, lockBad := false, false
 	for _, file := range f.Entries {
 		if f.File == "" && IsVendoredPath(f.Directory, file) {
 			continue
@@ -241,6 +243,21 @@ func (f *Flags) scanDependencySources() []sourceFinding {
 				helmAllowed = nil // no allowlist configured: skip the proxy-host reminder
 			}
 			out = append(out, findHelmSources(rel, body, helmAllowed)...)
+			if !lockLoaded {
+				lockLoaded = true
+				var lerr error
+				if lock, lerr = LoadHelmLock(f.Directory); lerr != nil {
+					lockBad = true
+					out = append(out, sourceFinding{File: HelmLockFile, Msg: "helm lock file is unreadable or invalid, so recorded chart digests cannot be checked", Risk: true})
+				}
+			}
+			if !lockBad {
+				out = append(out, findHelmLockGaps(rel, body, lock)...)
+			}
+			if base == "Chart.yaml" {
+				lockBody, rerr := os.ReadFile(filepath.Join(filepath.Dir(file), "Chart.lock"))
+				out = append(out, findChartLockSources(rel, body, lockBody, rerr == nil)...)
+			}
 		}
 	}
 	return out
