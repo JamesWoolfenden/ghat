@@ -70,6 +70,24 @@ reading behind `ghat audit`'s MCP check: per server the key (`mcpServers` or VS 
 Gemini's `httpUrl`), `Env` and `Headers` as written, `Runner`/`MutableRef` from the pin check,
 and a best-effort `Line`. Static only; holden builds its MCP rules on it.
 
+### Helm charts (`src/core/analysis_helm.go`)
+
+`IsHelmFile(path, content)` and `AnalyzeHelm(path, content) []HelmChartRef` read chart references
+without network calls. Sources (`HelmSource`): `chart-yaml` (`Chart.yaml` `dependencies`),
+`helmfile` (`releases`), `argocd` (`Application` `spec.source`/`spec.sources[]` that set `chart:`) and
+`terraform` (`helm_release`). Per reference: `Source`, `Repository`, `Chart`, `Version`, `IsOCI`,
+`IsDigestPinned`/`Digest` (version ends `@sha256:...`), `IsRange` (empty, range or wildcard), `Insecure`
+(`http://` repository), `Suppressed` (`# ghat:suppress` on the version line) and `Line`. Local
+(`file://`, relative path) charts and references built from variables are skipped.
+
+Writer (`src/core/helm.go`, from `ghat kube`, `sweep` and `kube -f`): pins OCI charts by digest in
+**helmfile only** (`version: "<ver>@sha256:<hex>"`; needs helmfile 1.3.0 and Helm 3.17.0). `Chart.yaml`,
+Argo CD `chart:` sources and Terraform `helm_release` are audit-only: their tools reject or do not
+document a digest (`helmDigestWritable` in `helm_digest.go`; evidence in the design doc). A moved
+version follows the `keepMovedTag` path. `--stable` uses the manifest's
+`org.opencontainers.image.created`; with none, ghat warns and pins anyway. `https://` repos are never
+rewritten. Audit checks are in `audit_helm.go`.
+
 `ReadsUntrusted` uses the same definition as `findRunInjection`
 (`github.event.*`, `github.head_ref`, and `inputs.*` on `workflow_dispatch`,
 `workflow_call` or `issue_comment` workflows) and looks at the step's own

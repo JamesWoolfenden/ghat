@@ -2,6 +2,10 @@
 
 Releases since `v0.1.61`, newest first, with the reason for each change. The release pages on GitHub list commits only.
 
+## Unreleased
+
+- **Helm charts are pinned by digest and audited** ([#76](https://github.com/JamesWoolfenden/ghat/issues/76), first slice). `ghat kube` (and `sweep`) now pins OCI charts in a helmfile to `version: "<ver>@sha256:..."`, which needs helmfile 1.3.0 and Helm 3.17.0. `Chart.yaml`, Argo CD `chart:` sources and Terraform `helm_release` are audit only, because their tools reject a digest or do not document one; ghat never writes a pin that the consuming tool would refuse. A version that moved to a new digest is kept and reported unless `--accept-moved-tags`, and `--stable` uses the manifest's created annotation. `ghat audit` flags a chart with no version or a range, an `http://` repository, and an OCI chart pinned by version only where a digest is possible, plus a reminder for hosts outside the `--registry` allowlist. `AnalyzeHelm` exposes the facts to library users. See [Helm charts](../README.md#helm-charts).
+
 ## v0.1.64 (2026-12-14)
 
 - **`--exclude '^example/'` now works, and ghat's own config uses it.** `--exclude` is a regex matched against the path *relative to the scan root* (`example/lsp/ci.yml`), so a pattern with a leading slash such as `/example/` never matched anything. ghat's pre-commit hook and its weekly update workflow both used `/example/`, so they were still processing the deliberately unpinned demo files. Both now use `^example/`. `ghat check --exclude` works the same way, and the README now says so.
@@ -25,5 +29,6 @@ Listed from the commit titles only; the README has the detail.
 
 ## Not done yet
 
+- [#76](https://github.com/JamesWoolfenden/ghat/issues/76) slice 2: `Chart.lock` and `index.yaml` checks for moved versions in classic chart repositories, and reading Argo CD native OCI sources.
 - [#73](https://github.com/JamesWoolfenden/ghat/issues/73) stages 2 and 3: pinning MCP servers with `swipe`/`sift`, and online verification.
 - The VS Code extension has no exclude setting. Its only settings are `ghat.path` and `ghat.githubToken`; per-line `# ghat:suppress` is the only way to silence a finding in the editor.
