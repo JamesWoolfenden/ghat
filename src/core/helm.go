@@ -109,7 +109,7 @@ func (f *Flags) GetHelmFiles() []string {
 // name alone so unrelated files are never read. Vendored paths are out of scope,
 // matching audit.
 func helmCandidatePath(path string) bool {
-	if vendoredPath(path) {
+	if isVendored(path) {
 		return false
 	}
 	lower := strings.ToLower(filepath.Base(path))
