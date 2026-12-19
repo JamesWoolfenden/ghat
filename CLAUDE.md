@@ -98,8 +98,8 @@ rewritten. Audit checks are in `audit_helm.go`.
 
 Lock file (`src/core/helm_lock.go`, `helm_index.go`, `helm_lock_writer.go`, `audit_helm_lock.go`): `.ghat/helm.lock.yml`
 (`HelmLockFile`) records `repository`/`chart`/`version`/`digest` (`sha256:<hex>`) for `https://` charts, written by `kube`/`sweep`/`kube -f`
-and enforced only by `ghat check`; Helm never reads it (trust on first use). Symbols: `HelmLock`, `LoadHelmLock`, `HelmLockFile`,
-`helmLockEligible` (https, no userinfo, literal version, not suppressed), `helmIndexFetch` (digest from the repo `index.yaml`),
+and enforced only by `ghat check`; Helm never reads it (trust on first use). It detects a changed or dropped index digest, not a swapped archive (ghat never hashes the `.tgz`), and the committed file is a trust anchor: `check` accepts whatever digest it holds. `LoadHelmLock` rejects duplicate keys. Symbols: `HelmLock`, `LoadHelmLock`, `HelmLockFile`,
+`helmLockEligible` (https, no userinfo/query/fragment, literal version, not suppressed), `helmIndexFetch` (digest from the repo `index.yaml`),
 `KindHelm` (the `moved-tag` finding kind) and `VerifyOptions.HelmLockRoot` (empty disables the check; `check.go` sets it from the
 directory, and `org --check` leaves it unset so it does not run). A moved version keeps the old digest and goes through `keepMovedTag`;
 a corrupt lock errors once and is never overwritten. `Chart.lock`'s `digest:` hashes the requirements, not the archive, so it is not used.

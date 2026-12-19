@@ -632,9 +632,13 @@ charts:
 
 - **Written by** `ghat kube`, `sweep` and `kube -f`, for charts in a `https://` repository (no userinfo) with a literal version that is not suppressed. The digest comes from the repository's `index.yaml`.
 - **Enforced only by `ghat check`**, online. Helm itself never reads the file, so `helm install` is not protected by it.
-- **Trust on first use**: the first digest ghat sees is recorded as good. It proves the chart did not change afterwards, not that it was safe when recorded.
+- **Trust on first use**: the first digest ghat sees is recorded as good. `ghat check` detects a version whose `index.yaml` digest later changes (a republish), including an entry whose digest has been dropped. ghat records the digest the repository publishes and does not download or hash the chart archive, so a swapped `.tgz` behind an unchanged index is not caught, and neither is a chart that was unsafe when recorded.
+- **`.ghat/helm.lock.yml` is a trust anchor.** Review changes to it like any lock file, because `ghat check` accepts whatever digest the committed file holds.
 - A version that now has a different digest keeps the old entry and exits non-zero. `--accept-moved-tags` records the new one. `--stable N` uses the index entry's `created` time (if it has none, ghat warns and records anyway). `--dry-run` writes nothing. A repository that cannot be fetched is warned about and skipped.
-- A corrupt lock file fails the run once and is never overwritten.
+- A corrupt lock file, or one with two entries for the same repository, chart and version, fails the run once and is never overwritten.
+- Classic repositories that need basic auth are not supported: ghat warns and skips them when recording, and `ghat audit` then reports them as unrecorded. Suppress that with `# ghat:suppress` on the version line. A repository URL with a query string or fragment is treated the same way, so a token in the URL is never fetched or logged.
+- `--stable N` applies only when a chart is first recorded; a version that is already in the lock skips the cooldown.
+- A pin such as `v1.2.3` or `=1.2.3` is matched against the index by exact string, so write the version exactly as the index lists it.
 
 `Chart.lock` is not a substitute: its `digest:` hashes the dependency requirements, not the chart archive.
 
