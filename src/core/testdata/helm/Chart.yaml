@@ -1,0 +1,19 @@
+apiVersion: v2
+name: demo
+version: 0.1.0
+dependencies:
+  - name: redis
+    version: 18.2.1
+    repository: https://charts.bitnami.com/bitnami
+  - name: postgresql
+    version: "^12.0.0"
+    repository: http://insecure.example.com/charts
+  - name: common
+    version: 2.0.0@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+    repository: oci://registry.example.com/charts
+  - name: local
+    version: 1.0.0
+    repository: file://../local
+  - name: vendored
+    version: 1.0.0 # ghat:suppress:reason=vendored
+    repository: https://example.com/charts

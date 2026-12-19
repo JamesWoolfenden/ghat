@@ -5,6 +5,8 @@ repos:
         - id: trailing-whitespace
         - id: end-of-file-fixer
         - id: check-yaml
+          args:
+            - --allow-multiple-documents
           exclude: examples/
         - id: check-added-large-files
         - id: pretty-format-json

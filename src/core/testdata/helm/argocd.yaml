@@ -1,0 +1,27 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: one
+spec:
+  source:
+    repoURL: https://charts.example.com
+    chart: nginx
+    targetRevision: 15.0.0
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: two
+spec:
+  sources:
+    - repoURL: https://github.com/example/repo
+      path: manifests
+      targetRevision: main
+    - repoURL: oci://registry.example.com/charts
+      chart: app
+      targetRevision: "1.*"
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: other

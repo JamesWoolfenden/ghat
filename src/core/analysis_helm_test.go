@@ -1,0 +1,103 @@
+package core
+
+import (
+	"os"
+	"path/filepath"
+	"reflect"
+	"testing"
+)
+
+func helmFixture(t *testing.T, name string) (string, []byte) {
+	t.Helper()
+	p := filepath.Join("testdata", "helm", name)
+	b, err := os.ReadFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return p, b
+}
+
+func checkHelm(t *testing.T, name string, want []HelmChartRef) {
+	t.Helper()
+	p, b := helmFixture(t, name)
+	got := AnalyzeHelm(p, b)
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("AnalyzeHelm(%s)\n got: %+v\nwant: %+v", name, got, want)
+	}
+}
+
+const helmTestDigest = "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+
+func TestAnalyzeHelm_ChartYamlDeps(t *testing.T) {
+	checkHelm(t, "Chart.yaml", []HelmChartRef{
+		{Source: HelmSourceChartYAML, Repository: "https://charts.bitnami.com/bitnami", Chart: "redis", Version: "18.2.1", Line: 6},
+		{Source: HelmSourceChartYAML, Repository: "http://insecure.example.com/charts", Chart: "postgresql", Version: "^12.0.0", IsRange: true, Insecure: true, Line: 9},
+		{Source: HelmSourceChartYAML, Repository: "oci://registry.example.com/charts", Chart: "common", Version: "2.0.0@" + helmTestDigest, IsOCI: true, IsDigestPinned: true, Digest: helmTestDigest, Line: 12},
+		{Source: HelmSourceChartYAML, Repository: "https://example.com/charts", Chart: "vendored", Version: "1.0.0", Suppressed: true, Line: 18},
+	})
+}
+
+func TestAnalyzeHelm_Helmfile(t *testing.T) {
+	checkHelm(t, "helmfile.yaml", []HelmChartRef{
+		{Source: HelmSourceHelmfile, Repository: "https://prometheus-community.github.io/helm-charts", Chart: "kube-prometheus-stack", Version: "55.0.0", Line: 7},
+		{Source: HelmSourceHelmfile, Repository: "https://prometheus-community.github.io/helm-charts", Chart: "node-exporter", IsRange: true},
+		{Source: HelmSourceHelmfile, Repository: "oci://registry.example.com/charts", Chart: "app", Version: "1.4.0", IsOCI: true, Line: 12},
+	})
+}
+
+func TestAnalyzeHelm_ArgoApplication(t *testing.T) {
+	checkHelm(t, "argocd.yaml", []HelmChartRef{
+		{Source: HelmSourceArgoCD, Repository: "https://charts.example.com", Chart: "nginx", Version: "15.0.0", Line: 9},
+		{Source: HelmSourceArgoCD, Repository: "oci://registry.example.com/charts", Chart: "app", Version: "1.*", IsOCI: true, IsRange: true, Line: 22},
+	})
+}
+
+func TestAnalyzeHelm_TerraformHelmRelease(t *testing.T) {
+	checkHelm(t, "helm_release.tf", []HelmChartRef{
+		{Source: HelmSourceTerraform, Repository: "https://charts.example.com", Chart: "nginx", Version: "1.2.3", Line: 5},
+		{Source: HelmSourceTerraform, Repository: "https://charts.example.com", Chart: "redis", Version: "~> 1.2", IsRange: true, Line: 12},
+		{Source: HelmSourceTerraform, Repository: "oci://registry.example.com/charts", Chart: "app", IsOCI: true, IsRange: true},
+		{Source: HelmSourceTerraform, Repository: "https://charts.example.com", Chart: "supp", Version: "1.0.0", Suppressed: true, Line: 32},
+	})
+}
+
+func TestAnalyzeHelm_Suppressed(t *testing.T) {
+	src := []byte("dependencies:\n  - name: a\n    repository: https://x.io\n    version: 1.0.0 # ghat:suppress\n")
+	got := AnalyzeHelm("Chart.yaml", src)
+	if len(got) != 1 || !got[0].Suppressed || got[0].Line != 4 {
+		t.Errorf("got %+v", got)
+	}
+}
+
+func TestIsHelmFile(t *testing.T) {
+	argo := []byte("apiVersion: argoproj.io/v1alpha1\nkind: Application\n")
+	cases := []struct {
+		path    string
+		content []byte
+		want    bool
+	}{
+		{"x/Chart.yaml", nil, true},
+		{"helmfile.yaml", nil, true},
+		{"helmfile.yml", nil, true},
+		{"app.yaml", argo, true},
+		{"app.yaml", []byte("kind: Deployment\n"), false},
+		{"main.tf", []byte(`resource "helm_release" "a" {}`), true},
+		{"main.tf", []byte(`resource "aws_s3_bucket" "a" {}`), false},
+		{"values.yaml", nil, false},
+	}
+	for _, c := range cases {
+		if got := IsHelmFile(c.path, c.content); got != c.want {
+			t.Errorf("IsHelmFile(%q) = %v, want %v", c.path, got, c.want)
+		}
+	}
+}
+
+func TestAnalyzeHelm_NoNetwork(t *testing.T) {
+	noNetwork(t)
+	for _, n := range []string{"Chart.yaml", "helmfile.yaml", "argocd.yaml", "helm_release.tf"} {
+		p, b := helmFixture(t, n)
+		if len(AnalyzeHelm(p, b)) == 0 {
+			t.Errorf("%s: no refs", n)
+		}
+	}
+}
