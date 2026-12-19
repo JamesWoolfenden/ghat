@@ -215,8 +215,11 @@ func (f *Flags) scanDependencySources() []sourceFinding {
 			continue
 		}
 		base := filepath.Base(file)
-		if base != "package-lock.json" && base != "package.json" && base != "go.mod" && base != ".npmrc" &&
-			(!strings.HasPrefix(base, "requirements") || !strings.HasSuffix(base, ".txt")) {
+		lower := strings.ToLower(base)
+		helmCandidate := strings.HasSuffix(lower, ".yaml") || strings.HasSuffix(lower, ".yml") || strings.HasSuffix(lower, ".tf")
+		manifest := base == "package-lock.json" || base == "package.json" || base == "go.mod" || base == ".npmrc" ||
+			(strings.HasPrefix(base, "requirements") && strings.HasSuffix(base, ".txt"))
+		if !manifest && !helmCandidate {
 			continue
 		}
 		body, err := os.ReadFile(file)
@@ -227,7 +230,13 @@ func (f *Flags) scanDependencySources() []sourceFinding {
 		if err != nil {
 			rel = file
 		}
-		out = append(out, findDependencySources(filepath.ToSlash(rel), body, allowed)...)
+		rel = filepath.ToSlash(rel)
+		if manifest {
+			out = append(out, findDependencySources(rel, body, allowed)...)
+		}
+		if helmCandidate && IsHelmFile(file, body) {
+			out = append(out, findHelmSources(rel, body, allowed)...)
+		}
 	}
 	return out
 }
