@@ -83,7 +83,10 @@ without network calls. Sources (`HelmSource`): `chart-yaml` (`Chart.yaml` `depen
 `terraform` (`helm_release`). Per reference: `Source`, `Repository`, `Chart`, `Version`, `IsOCI`,
 `IsDigestPinned`/`Digest` (version ends `@sha256:...`), `IsRange` (empty, range or wildcard), `Insecure`
 (`http://` repository), `Suppressed` (`# ghat:suppress` on the version line) and `Line`. Local
-(`file://`, relative path) charts and references built from variables are skipped.
+(`file://`, relative path) charts are skipped, and so is a repository or chart built from a variable and
+any reference whose version, chart or repository holds a Go template (`{{`). A Terraform `version` that
+is not a literal (`var.x`) is returned as written with `IsRange` true. A helmfile repository with
+`oci: true` is read as `oci://<url>`, and a digest in an `oci://` chart reference counts as pinned.
 
 Writer (`src/core/helm.go`, from `ghat kube`, `sweep` and `kube -f`): pins OCI charts by digest in
 **helmfile only** (`version: "<ver>@sha256:<hex>"`; needs helmfile 1.3.0 and Helm 3.17.0). `Chart.yaml`,

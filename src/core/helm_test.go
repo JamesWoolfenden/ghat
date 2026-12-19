@@ -9,6 +9,8 @@ import (
 	"time"
 
 	v1 "github.com/google/go-containerregistry/pkg/v1"
+	"github.com/rs/zerolog"
+	"github.com/rs/zerolog/log"
 )
 
 const (
@@ -352,5 +354,173 @@ func TestActionKube_SingleFileHelm(t *testing.T) {
 	}
 	if s.calls != 0 || readFile(t, kp) != kube {
 		t.Errorf("kube manifest changed or reached helm (calls=%d)", s.calls)
+	}
+}
+
+func TestUpdateHelm_NonScalarVersionUntouched(t *testing.T) {
+	s := &helmStub{digest: helmDigestA}
+	stubHelmDigest(t, s)
+	for _, ver := range []string{
+		"version: >-\n      1.2.3\n",
+		"version: |\n      1.2.3\n",
+		"version: !!str 1.2.3\n",
+		"version: &v 1.2.3\n",
+	} {
+		content := "releases:\n  - name: a\n    chart: oci://registry.example.com/charts/app\n    " + ver
+		p := writeHelmFile(t, "helmfile.yaml", content)
+		if err := (&Flags{}).UpdateHelm(p); err != nil {
+			t.Fatal(err)
+		}
+		if got := readFile(t, p); got != content {
+			t.Errorf("%q: file rewritten:\n%s", ver, got)
+		}
+	}
+}
+
+const helmfileOCIRepo = `repositories:
+  - name: reg
+    url: registry.example.com/charts
+    oci: true
+  - name: plain
+    url: charts.example.com/stable
+releases:
+  - name: a
+    chart: reg/app
+    version: 1.0.0
+  - name: b
+    chart: plain/other
+    version: 2.0.0
+`
+
+func TestAnalyzeHelm_OCIRepository(t *testing.T) {
+	refs := AnalyzeHelm("helmfile.yaml", []byte(helmfileOCIRepo))
+	if len(refs) != 2 {
+		t.Fatalf("want 2 refs, got %+v", refs)
+	}
+	if !refs[0].IsOCI || refs[0].Repository != "oci://registry.example.com/charts" || refs[0].Chart != "app" {
+		t.Errorf("oci repo ref wrong: %+v", refs[0])
+	}
+	if refs[1].IsOCI {
+		t.Errorf("scheme-less non-oci repository must not be OCI: %+v", refs[1])
+	}
+}
+
+func TestUpdateHelm_PinsOCIRepository(t *testing.T) {
+	var gotRepo, gotChart string
+	orig := helmDigestFunc
+	helmDigestFunc = func(_ *Flags, repository, chart, version string) (string, time.Time, error) {
+		gotRepo, gotChart = repository, chart
+		return helmDigestA, time.Time{}, nil
+	}
+	t.Cleanup(func() { helmDigestFunc = orig })
+	p := writeHelmFile(t, "helmfile.yaml", helmfileOCIRepo)
+	if err := (&Flags{}).UpdateHelm(p); err != nil {
+		t.Fatal(err)
+	}
+	want := strings.Replace(helmfileOCIRepo, "version: 1.0.0", `version: "1.0.0@`+helmDigestA+`" # 1.0.0`, 1)
+	if got := readFile(t, p); got != want {
+		t.Errorf("got:\n%s", got)
+	}
+	if gotRepo != "oci://registry.example.com/charts" || gotChart != "app" {
+		t.Errorf("resolved %q %q", gotRepo, gotChart)
+	}
+}
+
+func TestHelmCandidatePath(t *testing.T) {
+	for path, want := range map[string]bool{
+		"a/Chart.yaml":                   true,
+		"a/helmfile.yml":                 true,
+		"a/app.yaml":                     true,
+		"a/main.tf":                      true,
+		"a/blob.bin":                     false,
+		"a/README.md":                    false,
+		"a/node_modules/x/helmfile.yaml": false,
+		"a/vendor/y/main.tf":             false,
+	} {
+		if got := helmCandidatePath(path); got != want {
+			t.Errorf("%s: got %v want %v", path, got, want)
+		}
+	}
+}
+
+func TestGetHelmFiles_SkipsVendored(t *testing.T) {
+	stubHelmDigest(t, &helmStub{digest: helmDigestA})
+	dir := t.TempDir()
+	vendored := filepath.Join(dir, "node_modules", "x")
+	if err := os.MkdirAll(vendored, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	vp := filepath.Join(vendored, "helmfile.yaml")
+	if err := os.WriteFile(vp, []byte(helmfileOCI), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	bin := filepath.Join(dir, "blob.bin")
+	_ = os.WriteFile(bin, []byte("helm_release"), 0o644)
+	f := &Flags{Entries: []string{vp, bin}}
+	if got := f.GetHelmFiles(); len(got) != 0 {
+		t.Errorf("got %v", got)
+	}
+	if err := f.UpdateHelms(); err != nil {
+		t.Fatal(err)
+	}
+	if readFile(t, vp) != helmfileOCI {
+		t.Error("vendored helmfile was rewritten")
+	}
+}
+
+func TestUpdateHelm_AuditOnlyFileIsQuiet(t *testing.T) {
+	stubHelmDigest(t, &helmStub{digest: helmDigestA})
+	var buf strings.Builder
+	orig := log.Logger
+	log.Logger = zerolog.New(&buf)
+	t.Cleanup(func() { log.Logger = orig })
+	p := writeHelmFile(t, "Chart.yaml", "dependencies:\n  - name: a\n    version: 1.0.0\n    repository: https://charts.example.com\n")
+	if err := (&Flags{}).UpdateHelm(p); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(buf.String(), "already pinned") {
+		t.Errorf("audit-only file logged: %s", buf.String())
+	}
+}
+
+func TestAnalyzeHelm_UppercaseDigestNotPinned(t *testing.T) {
+	y := "releases:\n  - name: a\n    chart: oci://r.example.com/c/app\n    version: 1.0.0@sha256:" + strings.Repeat("A", 64) + "\n"
+	refs := AnalyzeHelm("helmfile.yaml", []byte(y))
+	if len(refs) != 1 || refs[0].IsDigestPinned {
+		t.Errorf("%+v", refs)
+	}
+}
+
+func TestAnalyzeHelm_DigestInChartReference(t *testing.T) {
+	d := helmDigestA
+	y := "releases:\n  - name: a\n    chart: oci://r.example.com/c/app@" + d + "\n    version: 1.2.3\n"
+	refs := AnalyzeHelm("helmfile.yaml", []byte(y))
+	if len(refs) != 1 || !refs[0].IsDigestPinned || refs[0].Digest != d || refs[0].Chart != "app" {
+		t.Fatalf("%+v", refs)
+	}
+	if got := findHelmSources("helmfile.yaml", []byte(y), nil); len(got) != 0 {
+		t.Errorf("audit: %v", got)
+	}
+	s := &helmStub{digest: helmDigestB}
+	stubHelmDigest(t, s)
+	p := writeHelmFile(t, "helmfile.yaml", y)
+	f := &Flags{}
+	if err := f.UpdateHelm(p); err != nil {
+		t.Fatal(err)
+	}
+	if readFile(t, p) != y || s.calls != 0 || f.movedTagsErr() != nil {
+		t.Errorf("writer touched a chart pinned in its reference (calls=%d)", s.calls)
+	}
+}
+
+func TestAnalyzeHelm_TemplatedValuesSkipped(t *testing.T) {
+	for _, v := range []string{`"{{ .Values.v }}"`, `'{{.Values.v}}'`} {
+		y := "releases:\n  - name: a\n    chart: oci://r.example.com/c/app\n    version: " + v + "\n"
+		if refs := AnalyzeHelm("helmfile.yaml", []byte(y)); len(refs) != 0 {
+			t.Errorf("%s: %+v", v, refs)
+		}
+		if got := findHelmSources("helmfile.yaml", []byte(y), nil); len(got) != 0 {
+			t.Errorf("%s: audit %v", v, got)
+		}
 	}
 }

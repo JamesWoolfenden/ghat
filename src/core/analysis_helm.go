@@ -44,9 +44,10 @@ type HelmChartRef struct {
 }
 
 var (
-	argoAppRe    = regexp.MustCompile(`(?m)^\s*kind:\s*Application\s*$`)
-	argoAPIRe    = regexp.MustCompile(`argoproj\.io/`)
-	helmDigestRe = regexp.MustCompile(`@(sha256:[0-9a-fA-F]{64})$`)
+	argoAppRe        = regexp.MustCompile(`(?m)^\s*kind:\s*Application\s*$`)
+	argoAPIRe        = regexp.MustCompile(`argoproj\.io/`)
+	helmDigestRe     = regexp.MustCompile(`@(sha256:[0-9a-f]{64})$`)
+	helmDigestFullRe = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
 )
 
 func helmBase(path string) string { return strings.ToLower(filepath.Base(path)) }
@@ -69,9 +70,23 @@ func IsHelmFile(path string, content []byte) bool {
 }
 
 // AnalyzeHelm returns the chart references in a Chart.yaml, helmfile, Argo CD
-// Application manifest or Terraform file. Content that does not parse, and
-// references built from variables, yield nothing.
+// Application manifest or Terraform file. Content that does not parse yields
+// nothing. A repository or chart built from a variable is skipped, as is any
+// reference whose version, chart or repository holds a Go template (`{{`):
+// neither can be analysed statically. A Terraform version that is not a literal
+// (version = var.x) is returned as written with IsRange true.
 func AnalyzeHelm(path string, content []byte) []HelmChartRef {
+	var out []HelmChartRef
+	for _, r := range analyzeHelmRaw(path, content) {
+		if strings.Contains(r.Version+r.Chart+r.Repository, "{{") {
+			continue
+		}
+		out = append(out, r)
+	}
+	return out
+}
+
+func analyzeHelmRaw(path string, content []byte) []HelmChartRef {
 	base := helmBase(path)
 	switch {
 	case base == "chart.yaml":
@@ -196,6 +211,9 @@ func analyzeHelmfile(content []byte) []HelmChartRef {
 				n, _ := yamlStr(r, "name")
 				u, _ := yamlStr(r, "url")
 				if n != "" {
+					if o, _ := yamlStr(r, "oci"); o == "true" && u != "" && !strings.Contains(u, "://") {
+						u = "oci://" + u
+					}
 					repos[n] = u
 				}
 			}
@@ -207,9 +225,12 @@ func analyzeHelmfile(content []byte) []HelmChartRef {
 		for _, rel := range rels.Content {
 			chart, _ := yamlStr(rel, "chart")
 			ver, line := yamlStr(rel, "version")
-			var repo, name string
+			var repo, name, chartDigest string
 			switch {
 			case strings.HasPrefix(chart, "oci://"):
+				if base, d, ok := strings.Cut(chart, "@"); ok {
+					chart, chartDigest = base, d
+				}
 				i := strings.LastIndex(chart, "/")
 				repo, name = chart[:i], chart[i+1:]
 			default:
@@ -220,7 +241,11 @@ func analyzeHelmfile(content []byte) []HelmChartRef {
 				}
 				repo, name = url, rest
 			}
-			out = append(out, newHelmRef(HelmSourceHelmfile, repo, name, ver, line, lines))
+			r := newHelmRef(HelmSourceHelmfile, repo, name, ver, line, lines)
+			if helmDigestFullRe.MatchString(chartDigest) {
+				r.IsDigestPinned, r.Digest = true, chartDigest
+			}
+			out = append(out, r)
 		}
 	}
 	return out

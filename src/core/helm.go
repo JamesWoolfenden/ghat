@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"time"
@@ -90,6 +91,9 @@ func (f *Flags) UpdateHelms() error {
 func (f *Flags) GetHelmFiles() []string {
 	var files []string
 	for _, entry := range f.Entries {
+		if !helmCandidatePath(entry) {
+			continue
+		}
 		content, err := os.ReadFile(entry)
 		if err != nil {
 			continue
@@ -101,6 +105,17 @@ func (f *Flags) GetHelmFiles() []string {
 	return files
 }
 
+// helmCandidatePath reports whether a file could hold chart references, judged by
+// name alone so unrelated files are never read. Vendored paths are out of scope,
+// matching audit.
+func helmCandidatePath(path string) bool {
+	if vendoredPath(path) {
+		return false
+	}
+	lower := strings.ToLower(filepath.Base(path))
+	return strings.HasSuffix(lower, ".yaml") || strings.HasSuffix(lower, ".yml") || strings.HasSuffix(lower, ".tf")
+}
+
 // UpdateHelm pins the OCI charts of one Helm file by digest where the consuming
 // tool is known to accept one (see helmDigestWritable). Everything else is left
 // byte-identical.
@@ -110,8 +125,20 @@ func (f *Flags) UpdateHelm(file string) error {
 		return fmt.Errorf("failed to read %s: %w", file, err)
 	}
 
+	refs := AnalyzeHelm(file, content)
+	pinnable := false
+	for _, ref := range refs {
+		if ref.IsOCI && helmDigestWritable(ref.Source) {
+			pinnable = true
+		}
+	}
+	if !pinnable {
+		log.Debug().Str("file", file).Msg("no pinnable OCI helm chart, leaving file alone")
+		return nil
+	}
+
 	lines := strings.Split(string(content), "\n")
-	for _, ref := range AnalyzeHelm(file, content) {
+	for _, ref := range refs {
 		id := ref.Repository + "/" + ref.Chart
 		switch {
 		case !ref.IsOCI:
@@ -122,6 +149,9 @@ func (f *Flags) UpdateHelm(file string) error {
 			continue
 		case ref.Suppressed:
 			log.Info().Str("chart", id).Msg("skipping suppressed helm chart")
+			continue
+		case ref.IsDigestPinned && !strings.Contains(ref.Version, "@"):
+			log.Debug().Str("chart", id).Msg("helm chart is pinned in its chart reference, leaving it alone")
 			continue
 		}
 		version, _, _ := strings.Cut(strings.TrimSpace(ref.Version), "@")
@@ -163,7 +193,12 @@ func (f *Flags) UpdateHelm(file string) error {
 		if value == "" {
 			continue
 		}
-		lines[ref.Line-1] = rewriteHelmVersionLine(lines[ref.Line-1], value, version)
+		newLine, ok := rewriteHelmVersionLine(lines[ref.Line-1], ref.Version, value, version)
+		if !ok {
+			log.Warn().Str("chart", id).Int("line", ref.Line).Msg("helm chart version is not a plain scalar on its line, skipping")
+			continue
+		}
+		lines[ref.Line-1] = newLine
 	}
 
 	replacement := strings.Join(lines, "\n")
@@ -179,12 +214,13 @@ func (f *Flags) UpdateHelm(file string) error {
 
 // rewriteHelmVersionLine swaps the value of a "version:" line for value in
 // double quotes, keeping indentation, line ending and any comment; without one
-// it adds "# <version>".
-func rewriteHelmVersionLine(line, value, version string) string {
+// it adds "# <version>". It refuses (false) unless the text on the line is exactly
+// raw, the parsed version, so block scalars, tags and anchors are never touched.
+func rewriteHelmVersionLine(line, raw, value, version string) (string, bool) {
 	body, cr := strings.CutSuffix(line, "\r")
 	m := helmVersionLineRe.FindStringSubmatch(body)
-	if m == nil {
-		return line
+	if m == nil || strings.Trim(m[2], "\"'") != raw {
+		return line, false
 	}
 	comment := m[4]
 	sep := m[3]
@@ -197,5 +233,5 @@ func rewriteHelmVersionLine(line, value, version string) string {
 	if cr {
 		out += "\r"
 	}
-	return out
+	return out, true
 }

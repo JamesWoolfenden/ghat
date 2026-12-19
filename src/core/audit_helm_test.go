@@ -67,6 +67,9 @@ func TestFindHelmSources_VariableRepository(t *testing.T) {
 		if got := helmFindings("main.tf", tf, "other.example.com"); len(got) != 0 {
 			t.Errorf("repository %s: %v", repo, got)
 		}
+		if refs := AnalyzeHelm("main.tf", []byte(tf)); len(refs) != 0 {
+			t.Errorf("repository %s: variable repository should yield no ref, got %+v", repo, refs)
+		}
 	}
 }
 
@@ -119,4 +122,17 @@ func TestFindHelmSources_PinnedClean(t *testing.T) {
 	if got := helmFindings("helmfile.yaml", y); len(got) != 0 {
 		t.Errorf("pinned: %v", got)
 	}
+}
+
+func TestAnalyzeHelm_TerraformVariableVersion(t *testing.T) {
+	tf := "resource \"helm_release\" \"r\" {\n  chart      = \"redis\"\n  repository = \"https://charts.example.com\"\n  version    = var.v\n}\n"
+	refs := AnalyzeHelm("main.tf", []byte(tf))
+	if len(refs) != 1 || refs[0].Version != "var.v" || !refs[0].IsRange {
+		t.Errorf("%+v", refs)
+	}
+}
+
+func TestFindHelmSources_OCIRepositoryDigestAvailable(t *testing.T) {
+	y := "repositories:\n  - name: reg\n    url: registry.example.com/charts\n    oci: true\nreleases:\n  - name: a\n    chart: reg/app\n    version: 1.0.0\n"
+	wantOne(t, helmFindings("helmfile.yaml", y), true, "digest pin", "app")
 }
