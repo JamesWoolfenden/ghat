@@ -42,7 +42,7 @@ func (f *Flags) UpdateKubes() error {
 			return err
 		}
 	}
-	return nil
+	return f.UpdateHelms()
 }
 
 // UpdateKube pins container image references in a single Kubernetes manifest file.

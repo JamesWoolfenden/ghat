@@ -3,6 +3,7 @@ package core
 import (
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"regexp"
 )
@@ -110,6 +111,13 @@ func executeAction(action string, f *Flags) error {
 		}
 	case ActionKube:
 		if f.File != "" {
+			content, err := os.ReadFile(f.File)
+			if err == nil && IsHelmFile(f.File, content) {
+				if !HasKubeResource(content) { // Terraform, Chart.yaml, helmfile: not a workload manifest
+					return f.UpdateHelm(f.File)
+				}
+				return errors.Join(f.UpdateKube(f.File), f.UpdateHelm(f.File))
+			}
 			return f.UpdateKube(f.File)
 		}
 		return f.UpdateKubes()
