@@ -3,7 +3,8 @@ package core
 import "fmt"
 
 // findHelmSources audits the Helm chart references in one file. It is pure and
-// makes no network requests. Refs carrying # ghat:suppress yield nothing.
+// makes no network requests. allowed is nil when no registry allowlist is
+// configured; the proxy-host reminder is then skipped. Refs carrying # ghat:suppress yield nothing.
 func findHelmSources(path string, body []byte, allowed map[string]bool) []sourceFinding {
 	var out []sourceFinding
 	add := func(r HelmChartRef, risk bool, format string, args ...any) {
@@ -31,8 +32,8 @@ func findHelmSources(path string, body []byte, allowed map[string]bool) []source
 		case r.IsOCI && helmDigestWritable(r.Source):
 			add(r, true, "helm chart %q is an OCI chart pinned by version only; a digest pin (version@sha256:...) is available", r.Chart)
 		}
-		if h := hostOf(r.Repository); h != "" && !allowed[h] {
-			add(r, false, "helm chart %q comes from %s, which is not an allowed registry; the pin must be a digest there, not just a version", r.Chart, h)
+		if h := hostOf(r.Repository); allowed != nil && h != "" && !allowed[h] {
+			add(r, false, "helm chart %q comes from %s, which is outside the configured registry allowlist; the pin there must be a digest, not just a version", r.Chart, h)
 		}
 	}
 	return out

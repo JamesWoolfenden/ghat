@@ -6,7 +6,11 @@ import (
 )
 
 func helmFindings(path, body string, extra ...string) []sourceFinding {
-	return findHelmSources(path, []byte(body), allowedHostSet(extra))
+	var allowed map[string]bool // nil: no allowlist configured
+	if len(extra) > 0 {
+		allowed = allowedHostSet(extra)
+	}
+	return findHelmSources(path, []byte(body), allowed)
 }
 
 func wantOne(t *testing.T, got []sourceFinding, risk bool, subs ...string) {
@@ -51,7 +55,56 @@ func TestFindHelmSources_UnpinnedOCI(t *testing.T) {
 
 func TestFindHelmSources_ProxyHostInfo(t *testing.T) {
 	c := "dependencies:\n  - name: app\n    version: 1.4.0\n    repository: oci://proxy.example.net/charts\n"
-	wantOne(t, helmFindings("Chart.yaml", c), false, "digest", "proxy.example.net", "app")
+	if got := helmFindings("Chart.yaml", c); len(got) != 0 {
+		t.Errorf("no allowlist should give no findings: %v", got)
+	}
+	wantOne(t, helmFindings("Chart.yaml", c, "other.example.com"), false, "allowlist", "digest", "proxy.example.net", "app")
+}
+
+func TestFindHelmSources_VariableRepository(t *testing.T) {
+	for _, repo := range []string{"${var.repo}", "var.repo"} {
+		tf := "resource \"helm_release\" \"r\" {\n  chart      = \"redis\"\n  repository = " + repoExpr(repo) + "\n  version    = \"1.2.3\"\n}\n"
+		if got := helmFindings("main.tf", tf, "other.example.com"); len(got) != 0 {
+			t.Errorf("repository %s: %v", repo, got)
+		}
+	}
+}
+
+func repoExpr(r string) string {
+	if strings.HasPrefix(r, "${") {
+		return `"` + r + `"`
+	}
+	return r
+}
+
+func TestFindHelmSources_HTTPUnlistedHost(t *testing.T) {
+	y := "dependencies:\n  - name: pg\n    version: 1.0.0\n    repository: http://unlisted.example.net\n"
+	got := helmFindings("Chart.yaml", y, "other.example.com")
+	if len(got) != 2 {
+		t.Fatalf("want 2 findings, got %v", got)
+	}
+	var risk, info int
+	for _, g := range got {
+		if g.Risk {
+			risk++
+		} else {
+			info++
+		}
+	}
+	if risk != 1 || info != 1 {
+		t.Errorf("want one RISK and one info: %v", got)
+	}
+}
+
+func TestFindHelmSources_RangeTable(t *testing.T) {
+	for _, v := range []string{"^1.2.0", ">=1", "*", "1.x"} {
+		y := "dependencies:\n  - name: pg\n    version: '" + v + "'\n    repository: https://charts.example.com\n"
+		wantOne(t, helmFindings("Chart.yaml", y), true, "range", v)
+	}
+	y := "dependencies:\n  - name: pg\n    version: 1.2.3\n    repository: https://charts.example.com\n"
+	if got := helmFindings("Chart.yaml", y); len(got) != 0 {
+		t.Errorf("exact version: %v", got)
+	}
 }
 
 func TestFindHelmSources_Suppressed(t *testing.T) {

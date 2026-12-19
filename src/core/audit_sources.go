@@ -216,6 +216,7 @@ func (f *Flags) scanDependencySources() []sourceFinding {
 		}
 		base := filepath.Base(file)
 		lower := strings.ToLower(base)
+		// Chart.yaml is matched through the .yaml extension and confirmed by IsHelmFile.
 		helmCandidate := strings.HasSuffix(lower, ".yaml") || strings.HasSuffix(lower, ".yml") || strings.HasSuffix(lower, ".tf")
 		manifest := base == "package-lock.json" || base == "package.json" || base == "go.mod" || base == ".npmrc" ||
 			(strings.HasPrefix(base, "requirements") && strings.HasSuffix(base, ".txt"))
@@ -235,7 +236,11 @@ func (f *Flags) scanDependencySources() []sourceFinding {
 			out = append(out, findDependencySources(rel, body, allowed)...)
 		}
 		if helmCandidate && IsHelmFile(file, body) {
-			out = append(out, findHelmSources(rel, body, allowed)...)
+			helmAllowed := allowed
+			if len(f.AllowedRegistries) == 0 {
+				helmAllowed = nil // no allowlist configured: skip the proxy-host reminder
+			}
+			out = append(out, findHelmSources(rel, body, helmAllowed)...)
 		}
 	}
 	return out
