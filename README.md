@@ -596,6 +596,28 @@ spec:
 
 Variable references such as `$(IMAGE_TAG)` are skipped automatically.
 
+#### Helm chart pinning
+
+`kube` also pins OCI Helm charts by digest, and `sweep` includes this. Only **helmfile** is rewritten, because it is the one format that accepts a digest in the version field:
+
+```yaml
+releases:
+  - name: app
+    chart: oci://registry-1.docker.io/bitnamicharts/nginx
+    version: "18.2.0@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+```
+
+This needs helmfile 1.3.0 or later and Helm 3.17.0 or later. Other places a chart is referenced are audited but not rewritten, because their tools reject a digest or do not document one:
+
+| file | pinned? |
+| --- | --- |
+| `helmfile.yaml` (OCI charts) | yes, `version: "<ver>@sha256:..."` |
+| `Chart.yaml` `dependencies` | audit only (no digest field in Helm) |
+| Argo CD `Application` with `chart:` | audit only (`targetRevision` cannot take a digest) |
+| Terraform `helm_release` | audit only (digest in `chart` unverified) |
+
+Classic `https://` chart repositories are never rewritten. A version that now has a different digest is kept and reported (use `--accept-moved-tags` to take it). `--stable N` skips versions whose manifest `org.opencontainers.image.created` annotation is newer than N days (it falls back to the chart config blob's created time); if the registry gives neither, ghat warns and pins anyway. `# ghat:suppress` on the `version` line skips a chart. Planned: `Chart.lock` and `index.yaml` checks for moved versions in classic repos, and Argo CD native OCI sources (`targetRevision: sha256:...`), which are not read yet.
+
 ### sweep
 
 Runs every pinner (swot, stun, sift, swipe, shake, kube, dock) against a directory in one pass.
@@ -721,6 +743,17 @@ A lockfile pins *what* is installed, not *where it comes from*: change a package
 ```shell
 ghat audit -d . --registry artifactory.example.com
 ```
+
+#### Helm chart audit
+
+`audit` also reads Helm chart references in `Chart.yaml`, helmfiles, Argo CD `Application` manifests and Terraform `helm_release` resources, and reports:
+
+- a chart with no version, or a range (`~>`, `^`, `>=`, `*`), as `RISK`;
+- an `http://` repository as `RISK`;
+- an OCI chart pinned by version only, in a format that accepts a digest (helmfile), as `RISK`;
+- a repository host outside the `--registry` allowlist, as informational only, and only when an allowlist is configured.
+
+A chart with no `repository` field is not host-checked. `# ghat:suppress` on the version line silences a chart.
 
 Any `RISK` makes the command exit non-zero. `yarn.lock`, `pnpm-lock.yaml`, `uv.lock` and a `--base <ref>` diff mode are not covered yet.
 

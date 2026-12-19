@@ -62,6 +62,11 @@ Also on the facts:
 - `HasDangerousTrigger` now also fires on `pull_request_target` (any `on:` form, via `Triggers`) with any `ChecksOutPRHead` step; the old regex missed `on: pull_request_target` and `on: [pull_request_target]`.
 - `JobAnalysis.Secrets`: secret names the job references anywhere, sorted, plus `inherit` for `secrets: inherit`; `GITHUB_TOKEN` is left out (permissions govern it).
 
+`ReadsUntrusted` uses the same definition as `findRunInjection`
+(`github.event.*`, `github.head_ref`, and `inputs.*` on `workflow_dispatch`,
+`workflow_call` or `issue_comment` workflows) and looks at the step's own
+script, `env:` and `with:` values. The code is in `src/core/analysis_exploit.go`.
+
 ### MCP client configs (`src/core/analysis_mcp.go`)
 
 `IsMCPConfig(path)` and `AnalyzeMCPConfig(content) []MCPServerAnalysis` expose the config
@@ -70,10 +75,26 @@ reading behind `ghat audit`'s MCP check: per server the key (`mcpServers` or VS 
 Gemini's `httpUrl`), `Env` and `Headers` as written, `Runner`/`MutableRef` from the pin check,
 and a best-effort `Line`. Static only; holden builds its MCP rules on it.
 
-`ReadsUntrusted` uses the same definition as `findRunInjection`
-(`github.event.*`, `github.head_ref`, and `inputs.*` on `workflow_dispatch`,
-`workflow_call` or `issue_comment` workflows) and looks at the step's own
-script, `env:` and `with:` values. The code is in `src/core/analysis_exploit.go`.
+### Helm charts (`src/core/analysis_helm.go`)
+
+`IsHelmFile(path, content)` and `AnalyzeHelm(path, content) []HelmChartRef` read chart references
+without network calls. Sources (`HelmSource`): `chart-yaml` (`Chart.yaml` `dependencies`),
+`helmfile` (`releases`), `argocd` (`Application` `spec.source`/`spec.sources[]` that set `chart:`) and
+`terraform` (`helm_release`). Per reference: `Source`, `Repository`, `Chart`, `Version`, `IsOCI`,
+`IsDigestPinned`/`Digest` (version ends `@sha256:...`), `IsRange` (empty, range or wildcard), `Insecure`
+(`http://` repository), `Suppressed` (`# ghat:suppress` on the version line) and `Line`. Local
+(`file://`, relative path) charts are skipped, and so is a repository or chart built from a variable and
+any reference whose version, chart or repository holds a Go template (`{{`). A Terraform `version` that
+is not a literal (`var.x`) is returned as written with `IsRange` true. A helmfile repository with
+`oci: true` is read as `oci://<url>`, and a digest in an `oci://` chart reference counts as pinned.
+
+Writer (`src/core/helm.go`, from `ghat kube`, `sweep` and `kube -f`): pins OCI charts by digest in
+**helmfile only** (`version: "<ver>@sha256:<hex>"`; needs helmfile 1.3.0 and Helm 3.17.0). `Chart.yaml`,
+Argo CD `chart:` sources and Terraform `helm_release` are audit-only: their tools reject or do not
+document a digest (`helmDigestWritable` in `helm_digest.go`; evidence in the design doc). A moved
+version follows the `keepMovedTag` path. `--stable` uses the manifest's
+`org.opencontainers.image.created`, falling back to the config blob's created time; with neither, ghat warns and pins anyway. `https://` repos are never
+rewritten. Audit checks are in `audit_helm.go`.
 
 ### Functions
 

@@ -1,0 +1,15 @@
+repositories:
+  - name: prometheus
+    url: https://prometheus-community.github.io/helm-charts
+releases:
+  - name: prom
+    chart: prometheus/kube-prometheus-stack
+    version: 55.0.0
+  - name: floating
+    chart: prometheus/node-exporter
+  - name: ociapp
+    chart: oci://registry.example.com/charts/app
+    version: 1.4.0
+  - name: local
+    chart: ./charts/local
+    version: 1.0.0
