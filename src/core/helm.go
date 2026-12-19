@@ -1,6 +1,7 @@
 package core
 
 import (
+	"bytes"
 	"fmt"
 	"os"
 	"regexp"
@@ -9,6 +10,7 @@ import (
 
 	"github.com/google/go-containerregistry/pkg/authn"
 	"github.com/google/go-containerregistry/pkg/name"
+	v1 "github.com/google/go-containerregistry/pkg/v1"
 	"github.com/google/go-containerregistry/pkg/v1/remote"
 	"github.com/rs/zerolog/log"
 )
@@ -30,21 +32,41 @@ var helmDigestFunc = func(f *Flags, repository, chart, version string) (string, 
 	if err != nil {
 		return "", time.Time{}, fmt.Errorf("parse %q: %w", ref, err)
 	}
-	desc, err := remote.Head(parsed, remote.WithAuthFromKeychain(authn.DefaultKeychain))
+	opts := []remote.Option{remote.WithAuthFromKeychain(authn.DefaultKeychain)}
+	desc, err := remote.Get(parsed, opts...)
 	if err != nil && f.GitHubToken != "" && parsed.Context().RegistryStr() == "ghcr.io" {
-		desc, err = remote.Head(parsed, remote.WithAuth(&authn.Bearer{Token: f.GitHubToken}))
+		opts = []remote.Option{remote.WithAuth(&authn.Bearer{Token: f.GitHubToken})}
+		desc, err = remote.Get(parsed, opts...)
 	}
 	if err != nil {
 		return "", time.Time{}, fmt.Errorf("resolve digest for %q: %w", ref, err)
 	}
 
-	var created time.Time
-	if img, err := remote.Image(parsed, remote.WithAuthFromKeychain(authn.DefaultKeychain)); err == nil {
-		if cfg, err := img.ConfigFile(); err == nil && cfg != nil {
-			created = cfg.Created.Time
+	// Best effort: the created time only matters for --stable.
+	manifest, _ := v1.ParseManifest(bytes.NewReader(desc.Manifest))
+	var cfg *v1.ConfigFile
+	if img, err := desc.Image(); err == nil {
+		cfg, _ = img.ConfigFile()
+	}
+	return desc.Digest.String(), helmCreatedTime(manifest, cfg), nil
+}
+
+// helmCreatedTime reads when a chart was published: the manifest's
+// org.opencontainers.image.created annotation (helm push sets it; the chart's
+// config blob is Chart.yaml metadata with no created field), falling back to
+// the config's created. Zero when neither is usable.
+func helmCreatedTime(m *v1.Manifest, cfg *v1.ConfigFile) time.Time {
+	if m != nil {
+		if s, ok := m.Annotations["org.opencontainers.image.created"]; ok {
+			if t, err := time.Parse(time.RFC3339, s); err == nil {
+				return t
+			}
 		}
 	}
-	return desc.Digest.String(), created, nil
+	if cfg != nil {
+		return cfg.Created.Time
+	}
+	return time.Time{}
 }
 
 // helmVersionLineRe splits a "version: value # comment" line.
@@ -125,10 +147,14 @@ func (f *Flags) UpdateHelm(file string) error {
 			if f.keepMovedTag(id+":"+version, ref.Digest, digest, "") {
 				continue
 			}
-		} else if f.Stable != nil && *f.Stable > 0 && !created.IsZero() &&
-			time.Since(created) < time.Duration(*f.Stable)*24*time.Hour {
-			log.Info().Str("chart", id).Str("version", version).Msg("chart version is inside the --stable cooldown, skipping")
-			continue
+		} else if f.Stable != nil && *f.Stable > 0 {
+			switch {
+			case created.IsZero():
+				log.Warn().Str("chart", id).Str("version", version).Msg("--stable could not be applied to this chart: no creation time found, pinning it anyway")
+			case time.Since(created) < time.Duration(*f.Stable)*24*time.Hour:
+				log.Info().Str("chart", id).Str("version", version).Msg("chart version is inside the --stable cooldown, skipping")
+				continue
+			}
 		}
 
 		pinRef := ref

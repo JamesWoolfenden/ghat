@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	v1 "github.com/google/go-containerregistry/pkg/v1"
 )
 
 const (
@@ -223,10 +225,14 @@ releases:
 }
 
 func TestUpdateHelm_DryRunWritesNothing(t *testing.T) {
-	stubHelmDigest(t, &helmStub{digest: helmDigestA})
+	s := &helmStub{digest: helmDigestA}
+	stubHelmDigest(t, s)
 	p := writeHelmFile(t, "helmfile.yaml", helmfileOCI)
 	if err := (&Flags{DryRun: true}).UpdateHelm(p); err != nil {
 		t.Fatal(err)
+	}
+	if s.calls != 1 {
+		t.Errorf("stub reached %d times, want 1", s.calls)
 	}
 	if got := readFile(t, p); got != helmfileOCI {
 		t.Errorf("dry run wrote:\n%s", got)
@@ -234,10 +240,14 @@ func TestUpdateHelm_DryRunWritesNothing(t *testing.T) {
 }
 
 func TestUpdateHelm_LookupFailureLeavesFile(t *testing.T) {
-	stubHelmDigest(t, &helmStub{err: errors.New("registry down")})
+	s := &helmStub{err: errors.New("registry down")}
+	stubHelmDigest(t, s)
 	p := writeHelmFile(t, "helmfile.yaml", helmfileOCI)
 	if err := (&Flags{}).UpdateHelm(p); err != nil {
 		t.Fatalf("lookup failure must not error: %v", err)
+	}
+	if s.calls != 1 {
+		t.Errorf("stub reached %d times, want 1", s.calls)
 	}
 	if got := readFile(t, p); got != helmfileOCI {
 		t.Errorf("file changed:\n%s", got)
@@ -253,11 +263,9 @@ func TestUpdateHelm_CRLFPreserved(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := readFile(t, p)
-	if strings.Count(got, "\n") != strings.Count(got, "\r\n") {
-		t.Errorf("bare LF introduced: %q", got)
-	}
-	if !strings.Contains(got, helmDigestA) {
-		t.Errorf("not pinned: %q", got)
+	want := "releases:\r\n  - name: ociapp\r\n    chart: oci://registry.example.com/charts/app\r\n    version: \"1.4.0@" + helmDigestA + "\" # 1.4.0\r\n"
+	if got != want {
+		t.Errorf("got %q want %q", got, want)
 	}
 	if err := f.UpdateHelm(p); err != nil {
 		t.Fatal(err)
@@ -276,5 +284,73 @@ func TestUpdateKubes_RunsHelm(t *testing.T) {
 	}
 	if !strings.Contains(readFile(t, p), helmDigestA) {
 		t.Error("UpdateKubes did not pin the helm chart")
+	}
+}
+
+func TestHelmCreatedTime(t *testing.T) {
+	ann := time.Date(2026, 3, 1, 10, 0, 0, 0, time.UTC)
+	cfgT := time.Date(2025, 1, 2, 3, 4, 5, 0, time.UTC)
+	manifest := func(v string) *v1.Manifest {
+		return &v1.Manifest{Annotations: map[string]string{"org.opencontainers.image.created": v}}
+	}
+	cfg := &v1.ConfigFile{Created: v1.Time{Time: cfgT}}
+	tests := []struct {
+		name string
+		m    *v1.Manifest
+		c    *v1.ConfigFile
+		want time.Time
+	}{
+		{"annotation wins", manifest("2026-03-01T10:00:00Z"), cfg, ann},
+		{"annotation only", manifest("2026-03-01T10:00:00Z"), nil, ann},
+		{"no annotation falls back to config", &v1.Manifest{}, cfg, cfgT},
+		{"nil manifest falls back to config", nil, cfg, cfgT},
+		{"unparsable annotation falls back to config", manifest("yesterday"), cfg, cfgT},
+		{"unparsable annotation, no config", manifest("yesterday"), nil, time.Time{}},
+		{"neither", &v1.Manifest{}, &v1.ConfigFile{}, time.Time{}},
+		{"nothing", nil, nil, time.Time{}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := helmCreatedTime(tt.m, tt.c); !got.Equal(tt.want) {
+				t.Errorf("got %v want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestActionKube_SingleFileHelm(t *testing.T) {
+	s := &helmStub{digest: helmDigestA}
+	stubHelmDigest(t, s)
+
+	// helmfile: helm path only, pinned, no error.
+	p := writeHelmFile(t, "helmfile.yaml", helmfileOCI)
+	if err := executeAction(ActionKube, &Flags{File: p}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(readFile(t, p), helmDigestA) || s.calls != 1 {
+		t.Errorf("helmfile not pinned via UpdateHelm (calls=%d):\n%s", s.calls, readFile(t, p))
+	}
+
+	// Terraform: UpdateKube would fail to parse it as YAML, so no error proves it was skipped.
+	tf := `resource "helm_release" "x" {
+  repository = "oci://registry.example.com/charts"
+  chart      = "app"
+  version    = "1.2.3"
+}
+`
+	tp := writeHelmFile(t, "main.tf", tf)
+	if err := executeAction(ActionKube, &Flags{File: tp}); err != nil {
+		t.Fatalf("helm-only file went through UpdateKube: %v", err)
+	}
+
+	// Plain kube manifest keeps the old path and never touches helm.
+	s.calls = 0
+	kube := "apiVersion: v1\nkind: Pod\nmetadata:\n  name: x\nspec:\n  containers:\n    - name: a\n      image: $(IMG)\n"
+	kp := writeHelmFile(t, "pod.yaml", kube)
+	if err := executeAction(ActionKube, &Flags{File: kp}); err != nil {
+		t.Fatal(err)
+	}
+	if s.calls != 0 || readFile(t, kp) != kube {
+		t.Errorf("kube manifest changed or reached helm (calls=%d)", s.calls)
 	}
 }
