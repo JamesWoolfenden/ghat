@@ -1,6 +1,7 @@
 package core
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -98,6 +99,38 @@ func TestAnalyzeHelm_NoNetwork(t *testing.T) {
 		p, b := helmFixture(t, n)
 		if len(AnalyzeHelm(p, b)) == 0 {
 			t.Errorf("%s: no refs", n)
+		}
+	}
+}
+
+func TestHelmIsRange(t *testing.T) {
+	for v, want := range map[string]bool{
+		"~> 1.2": true, "^1.2.0": true, ">=1": true, "*": true, "": true, "1.2.x": true, "1.x": true, "x": true, "1.2.X": true,
+		"1.2.3": false, "v1.2.3": false, "1.0.0-linux": false, "2.0.0-hotfix": false, "1.2.3@" + helmTestDigest: false,
+	} {
+		if got := helmIsRange(v); got != want {
+			t.Errorf("helmIsRange(%q) = %v, want %v", v, got, want)
+		}
+	}
+}
+
+func TestAnalyzeHelm_BadDocBetweenApps(t *testing.T) {
+	src := "apiVersion: argoproj.io/v1alpha1\nkind: Application\nspec:\n  source:\n    repoURL: https://a.io\n    chart: a\n    targetRevision: 1.0.0\n" +
+		"---\nkind: [unclosed\n  {{ templated\n---\napiVersion: argoproj.io/v1alpha1\nkind: Application\nspec:\n  source:\n    repoURL: https://b.io\n    chart: b\n    targetRevision: 2.0.0\n"
+	got := AnalyzeHelm("app.yaml", []byte(src))
+	if len(got) != 2 || got[0].Chart != "a" || got[1].Chart != "b" || got[1].Line != 18 {
+		t.Errorf("got %+v", got)
+	}
+}
+
+func TestAnalyzeHelm_CRLF(t *testing.T) {
+	for _, n := range []string{"Chart.yaml", "helmfile.yaml", "argocd.yaml", "helm_release.tf"} {
+		p, b := helmFixture(t, n)
+		lf := bytes.ReplaceAll(b, []byte("\r\n"), []byte("\n"))
+		crlf := bytes.ReplaceAll(lf, []byte("\n"), []byte("\r\n"))
+		want, got := AnalyzeHelm(p, lf), AnalyzeHelm(p, crlf)
+		if len(want) == 0 || !reflect.DeepEqual(got, want) {
+			t.Errorf("%s: CRLF differs\n got: %+v\nwant: %+v", n, got, want)
 		}
 	}
 }

@@ -106,21 +106,42 @@ func helmIsRange(version string) bool {
 	if i := strings.Index(v, "@"); i >= 0 {
 		v = v[:i]
 	}
-	return v == "" || strings.ContainsAny(v, "~^><*xX, ") || strings.Contains(v, "||")
+	if v == "" || strings.ContainsAny(v, "~^><*, ") || strings.Contains(v, "||") {
+		return true
+	}
+	// x or X is a wildcard only as a whole segment (1.2.x), not in 1.0.0-linux.
+	for _, seg := range strings.Split(v, ".") {
+		if seg == "x" || seg == "X" {
+			return true
+		}
+	}
+	return false
 }
 
+var yamlDocSepRe = regexp.MustCompile(`(?m)^---.*$`)
+
+// yamlDocs parses each document of a stream on its own, so a malformed or
+// templated document doesn't hide the valid ones after it. Each chunk is padded
+// with blank lines so node line numbers match the original file.
 func yamlDocs(content []byte) []*yaml.Node {
-	dec := yaml.NewDecoder(bytes.NewReader(content))
 	var docs []*yaml.Node
-	for {
+	text := string(content)
+	prev := 0
+	chunks := yamlDocSepRe.FindAllStringIndex(text, -1)
+	chunks = append(chunks, []int{len(text), len(text)})
+	for _, loc := range chunks {
+		chunk := text[prev:loc[0]]
+		pad := strings.Repeat("\n", strings.Count(text[:prev], "\n"))
+		prev = loc[1]
 		var n yaml.Node
-		if err := dec.Decode(&n); err != nil {
-			return docs // io.EOF or a parse error: keep what parsed
+		if err := yaml.Unmarshal([]byte(pad+chunk), &n); err != nil {
+			continue
 		}
 		if len(n.Content) > 0 {
 			docs = append(docs, n.Content[0])
 		}
 	}
+	return docs
 }
 
 // yamlKey returns the value node for key in a mapping node.
@@ -269,7 +290,7 @@ func analyzeHelmTerraform(content []byte) []HelmChartRef {
 		}
 		repo, rok := tfLiteral(b.Body.Attributes["repository"])
 		chart, cok := tfLiteral(b.Body.Attributes["chart"])
-		if !rok || !cok || chart == "" {
+		if !rok || !cok || chart == "" || strings.HasPrefix(chart, ".") || strings.HasPrefix(chart, "/") {
 			continue
 		}
 		ver, line := "", 0

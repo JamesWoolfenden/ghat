@@ -31,3 +31,16 @@ resource "helm_release" "supp" {
   chart      = "supp"
   version    = "1.0.0" # ghat:suppress:reason=ok
 }
+
+resource "helm_release" "local" {
+  name    = "f"
+  chart   = "./charts/app"
+  version = "1.0.0"
+}
+
+resource "helm_release" "varchart" {
+  name       = "g"
+  repository = "https://charts.example.com"
+  chart      = var.chart
+  version    = "1.0.0"
+}
