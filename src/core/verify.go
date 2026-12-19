@@ -52,6 +52,7 @@ const (
 	KindHook   = "hook"
 	KindImage  = "image"
 	KindModule = "module"
+	KindHelm   = "helm"
 )
 
 // PinFinding is one problem with one pinned (or unpinned) reference.
@@ -79,6 +80,9 @@ type VerifyOptions struct {
 	Stable uint
 	// TrustedRegistries are image registry prefixes that need no pinning.
 	TrustedRegistries []string
+	// HelmLockRoot is the directory holding .ghat/helm.lock.yml. Empty turns
+	// the moved-helm-chart check off.
+	HelmLockRoot string
 }
 
 // Verifier runs VerifyPins over many files, sharing online lookups between
@@ -87,11 +91,20 @@ type Verifier struct {
 	opts VerifyOptions
 	mu   *sync.Mutex
 	memo map[string][]PinFinding
+	helm *helmLockState
+}
+
+// helmLockState is the lock read once per run and shared by derived Verifiers.
+type helmLockState struct {
+	once sync.Once
+	lock *HelmLock
+	warn []PinFinding // the unreadable-lock warning, until it is reported
+	mu   sync.Mutex
 }
 
 // NewVerifier returns a Verifier for opts.
 func NewVerifier(opts VerifyOptions) *Verifier {
-	return &Verifier{opts: opts, mu: &sync.Mutex{}, memo: map[string][]PinFinding{}}
+	return &Verifier{opts: opts, mu: &sync.Mutex{}, memo: map[string][]PinFinding{}, helm: &helmLockState{}}
 }
 
 // withTrusted returns a Verifier that shares v's lookups but trusts the given
@@ -102,7 +115,7 @@ func (v *Verifier) withTrusted(trusted []string) *Verifier {
 	}
 	opts := v.opts
 	opts.TrustedRegistries = append(append([]string(nil), opts.TrustedRegistries...), trusted...)
-	return &Verifier{opts: opts, mu: v.mu, memo: v.memo}
+	return &Verifier{opts: opts, mu: v.mu, memo: v.memo, helm: v.helm}
 }
 
 // VerifyPins checks every pinned reference in one file: GitHub workflows and
@@ -135,6 +148,9 @@ func (v *Verifier) Verify(filename string, content []byte) []PinFinding {
 		}
 	case strings.HasSuffix(filename, ".tf") || strings.HasSuffix(filename, ".tofu"):
 		out = append(out, verifyTerraform(filename, content)...)
+	}
+	if v.opts.Online && v.opts.HelmLockRoot != "" && helmCandidatePath(filename) && IsHelmFile(filename, content) {
+		out = append(out, v.verifyHelm(filename, content)...)
 	}
 	SortFindings(out)
 	return out
@@ -505,4 +521,87 @@ func verifyTerraform(file string, content []byte) []PinFinding {
 		}
 	}
 	return out
+}
+
+// helmLock loads the lock once per run. An unreadable lock yields one warning,
+// returned by the first caller only.
+func (v *Verifier) helmLock() (*HelmLock, []PinFinding) {
+	st := v.helm
+	st.once.Do(func() {
+		l, err := LoadHelmLock(v.opts.HelmLockRoot)
+		if err != nil {
+			st.warn = []PinFinding{{Kind: KindHelm, Ref: HelmLockFile, Check: CheckLookupFailed,
+				Severity: SeverityWarning, Detail: "helm lock unreadable: " + err.Error()}}
+			return
+		}
+		st.lock = l
+	})
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	w := st.warn
+	st.warn = nil
+	return st.lock, w
+}
+
+// verifyHelm compares each locked classic chart version with what its
+// repository serves now. Refs the lock does not record yield nothing here.
+func (v *Verifier) verifyHelm(file string, content []byte) []PinFinding {
+	lock, warn := v.helmLock()
+	out := warn
+	for i := range out {
+		out[i].File = file
+	}
+	if lock == nil {
+		return out
+	}
+	for _, ref := range AnalyzeHelm(file, content) {
+		if !helmLockEligible(ref) {
+			continue
+		}
+		entry, ok := lock.Lookup(ref.Repository, ref.Chart, ref.Version)
+		if !ok {
+			continue
+		}
+		base := PinFinding{File: file, Line: ref.Line, Kind: KindHelm,
+			Ref: ref.Repository + "/" + ref.Chart + "@" + ref.Version}
+		for _, c := range v.helmCompare(ref, entry.Digest) {
+			f := base
+			f.Check, f.Severity, f.Detail, f.PinnedSHA, f.ResolvedSHA = c.Check, c.Severity, c.Detail, c.PinnedSHA, c.ResolvedSHA
+			out = append(out, f)
+		}
+	}
+	return out
+}
+
+func (v *Verifier) helmCompare(ref HelmChartRef, recorded string) []PinFinding {
+	key := "helm|" + ref.Repository + "|" + ref.Chart + "|" + ref.Version + "|" + recorded
+	v.mu.Lock()
+	cached, ok := v.memo[key]
+	v.mu.Unlock()
+	if ok {
+		return cached
+	}
+	idx, err := helmIndexFetch(ref.Repository)
+	var got string
+	found := false
+	if err == nil {
+		got, _, found = idx.Find(ref.Chart, ref.Version)
+	}
+	switch {
+	case err != nil:
+		cached = []PinFinding{{Check: CheckLookupFailed, Severity: SeverityNote, Detail: "fetching helm index: " + err.Error()}}
+	case !found:
+		cached = []PinFinding{{Check: CheckLookupFailed, Severity: SeverityNote,
+			Detail: "version " + ref.Version + " of chart " + ref.Chart + " is not in the repository index"}}
+	case got != recorded:
+		cached = []PinFinding{{Check: CheckMovedTag, Severity: SeverityError, PinnedSHA: recorded, ResolvedSHA: got,
+			Detail: fmt.Sprintf("chart version %s now has digest %s, the lock recorded %s: the version was republished",
+				ref.Version, shortDigest(got), shortDigest(recorded))}}
+	default:
+		cached = []PinFinding{}
+	}
+	v.mu.Lock()
+	v.memo[key] = cached
+	v.mu.Unlock()
+	return cached
 }

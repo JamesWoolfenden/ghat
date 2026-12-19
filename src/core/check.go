@@ -56,6 +56,12 @@ func (f *Flags) CheckPins(opts VerifyOptions) ([]PinFinding, error) {
 	if opts.GitHubToken == "" {
 		opts.GitHubToken = f.GitHubToken
 	}
+	if opts.HelmLockRoot == "" {
+		opts.HelmLockRoot = f.Directory
+		if f.File != "" {
+			opts.HelmLockRoot = "."
+		}
+	}
 	return f.checkPinsWith(NewVerifier(opts))
 }
 
